@@ -154,9 +154,12 @@ async function main() {
   const browser = await chromium.launch({ headless: false });
   const ctx = await browser.newContext({ acceptDownloads: true, viewport: null });
 
+  let closed = false;
+  browser.on('disconnected', () => { closed = true; });
+  process.on('SIGINT', () => { closed = true; void writeChain.then(() => process.exit(0)); });
   const worker = async (w: number) => {
     const page = await ctx.newPage();
-    while (next < jobs.length) {
+    while (next < jobs.length && !closed) {
       const j = jobs[next++];
       const b = books[j.file];
       let filled = false;
@@ -164,13 +167,13 @@ async function main() {
         try {
           await page.goto(BILLING_CREATE, { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(1200);
           await fill(page, j); filled = true;
-        } catch (e) { if (t === 3) console.log(`✗ [tab ${w}] ${j.code} ${j.name}: ${e instanceof Error ? e.message : e} — o'tkazildi`); }
+        } catch (e) { if (closed) return; if (t === 3) console.log(`✗ [tab ${w}] ${j.code} ${j.name}: ${e instanceof Error ? e.message : e} — o'tkazildi`); }
       }
       if (!filled) continue;
       console.log(`… [tab ${w}] ${j.code} ${j.name} — captcha + «Yaratish» ni bosing`);
       try {
         await page.waitForURL(/\/invoice\/\d+/, { timeout: HUMAN_TIMEOUT });
-      } catch { console.log(`⏱ [tab ${w}] ${j.name} — 30 daqiqada bosilmadi, keyingi safarga qoldi`); continue; }
+      } catch { if (closed || page.isClosed()) return; console.log(`⏱ [tab ${w}] ${j.name} — 30 daqiqada bosilmadi, keyingi safarga qoldi`); continue; }
       const no = (page.url().match(/\/invoice\/(\d+)/) ?? [])[1];
       if (!no) continue;
       b.ws.getRow(j.row).getCell(b.col['Квитанция рақами']).value = no;
@@ -182,12 +185,12 @@ async function main() {
       } catch { /* PDF ixtiyoriy */ }
       console.log(`✓ ${ok}/${total} [tab ${w}] ${j.code} ${j.name} → ${no}`);
     }
-    await page.close();
+    await page.close().catch(() => {});
   };
   await Promise.all(Array.from({ length: Math.min(TABS, jobs.length) }, (_, i) => worker(i + 1)));
   await writeChain;
-  console.log(`TUGADI: ${ok}/${total}. Excel'larni /konveyer → invoice import bilan yuklang.`);
-  await browser.close();
+  console.log(`${closed ? 'TO‘XTATILDI' : 'TUGADI'}: ${ok}/${total} yaratildi. Qayta ishga tushirsangiz — qolganidan davom etadi.`);
+  await browser.close().catch(() => {});
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
