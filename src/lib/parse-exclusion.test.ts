@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import Excel from 'exceljs';
-import { parseExclusionPinfls } from './parse-exclusion';
+import { parseExclusionPinfls, parseExclusionList } from './parse-exclusion';
+import { pickListedLoans } from './exclusion-narrow';
 
 describe('parseExclusionPinfls', () => {
   let fixturePath: string | null = null;
@@ -40,5 +41,36 @@ describe('parseExclusionPinfls', () => {
     expect(result.has('10000000000002')).toBe(true);
     expect(result.has('10000000000003')).toBe(true);
     expect(result.has('99999999999999')).toBe(false);
+  });
+});
+
+describe('parseExclusionList — NOTARIUS (one sheet per firm)', () => {
+  it('reads EVERY firm sheet and collects pinfl|Kredit ID keys', async () => {
+    const p = path.join(os.tmpdir(), `exclusion-multi-${Date.now()}.xlsx`);
+    const wb = new Excel.Workbook();
+    const hdr = ['№', 'Qarzdor F.I.Sh', 'PINFL', 'Pasport ID', 'kredit summa', 'jami qarz', 'Asosiy qarz', 'Foiz qarz', 'Kredit ID '];
+    const a = wb.addWorksheet('BRIGHT'); a.addRow(hdr); a.addRow([1, 'A', '10000000000001', 'AA 1', 1, 1, 1, 0, '111']);
+    a.addRow([2, 'B', '10000000000002', 'AA 2', 1, 1, 1, 0, '222']);
+    const b = wb.addWorksheet('URBAN'); b.addRow(hdr); b.addRow([1, 'C', '10000000000003', 'AA 3', 1, 1, 1, 0, '333']);
+    await wb.xlsx.writeFile(p);
+    try {
+      const r = await parseExclusionList(p);
+      expect([...r.pinfls].sort()).toEqual(['10000000000001', '10000000000002', '10000000000003']);
+      expect(r.loanKeys && [...r.loanKeys].sort()).toEqual(['10000000000001|111', '10000000000002|222', '10000000000003|333']);
+    } finally { await fs.rm(p, { force: true }); }
+  });
+});
+
+describe('pickListedLoans', () => {
+  it('keeps only the listed firm of a person; unlisted-credit pinfls fall back to all firms', () => {
+    const loans = [
+      { id: 1, pinfl: 'P1', branchCode: 'B1', ldId: '111' }, // listed
+      { id: 2, pinfl: 'P1', branchCode: 'B1', ldId: '112' }, // same firm, other credit → keep
+      { id: 3, pinfl: 'P1', branchCode: 'B2', ldId: '999' }, // other firm → drop
+      { id: 4, pinfl: 'P2', branchCode: 'B2', ldId: '444' }, // no listed credit found → fallback keep
+    ];
+    const r = pickListedLoans(loans, new Set(['P1|111', 'P2|000']));
+    expect([...r.keepIds].sort()).toEqual([1, 2, 4]);
+    expect([...r.fallbackPinfls]).toEqual(['P2']);
   });
 });
