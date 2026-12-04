@@ -12,7 +12,7 @@ import ExcelJS from 'exceljs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const archiver = require('archiver') as typeof import('archiver');
 import { prisma } from '../src/lib/db';
-import { startRestBatchForCases, getRestBatch } from '../src/lib/invoice-rest';
+import { startRestBatchForCases, getRestBatch, abortRestBatch, getCaptchaToken } from '../src/lib/invoice-rest';
 
 const snapshotId = Number(process.argv[2]);
 const DRY = process.argv.includes('--dry');
@@ -40,6 +40,30 @@ async function report(firms: { id: number; shortName: string }[], tag: string) {
   log(`  JAMI: ${tot - left}/${tot}`);
 }
 
+type FirmLite = { id: number; shortName: string };
+let lastReport = Date.now();
+async function maybeReport(firms: FirmLite[], note = '') {
+  if (Date.now() - lastReport < HOUR) return;
+  lastReport = Date.now();
+  await report(firms, `SOATLIK HISOBOT${note}`);
+}
+
+async function captchaOk(): Promise<boolean> {
+  try { await getCaptchaToken(); return true; } catch { return false; }
+}
+
+// Captcha challenge so'rasa paketni bekorga yoqmaymiz — ochilguncha 30 daqiqada bir tekshiramiz.
+async function waitCaptcha(firms: FirmLite[]) {
+  let waited = false;
+  while (!(await captchaOk())) {
+    if (!waited) log('  captcha tekshiruv talab qilyapti — 30 daqiqada qayta tekshiriladi');
+    waited = true;
+    await sleep(30 * 60_000);
+    await maybeReport(firms, ' (captcha kutilmoqda)');
+  }
+  if (waited) log('  captcha ochildi — davom etamiz');
+}
+
 async function main() {
   if (!Number.isInteger(snapshotId) || snapshotId <= 0) throw new Error('snapshotId kerak');
   const firmIds = (await prisma.arizaCase.groupBy({ by: ['firmId'], where: { snapshotId } })).map((g) => g.firmId);
@@ -47,14 +71,14 @@ async function main() {
   log(`=== snapshot #${snapshotId}: ${firms.length} firma ${DRY ? '(DRY)' : ''} ===`);
   await report(firms, 'BOSHLANISH');
   if (DRY) {
-    for (const f of firms) log(`  ${f.code} ${f.shortName}: STIR=${f.stir ?? '-'} manzil=${[f.region, f.district, f.addressLine].filter(Boolean).join(', ') || 'YO‘Q'}`);
+    log(`  captcha: ${(await captchaOk()) ? 'OCHIQ (token tekshiruvsiz keldi)' : 'TEKSHIRUV TALAB QILYAPTI'}`);
     return;
   }
 
-  let lastReport = Date.now();
   for (const f of firms) {
     let stuck = 0;
     while ((await remaining(f.id)) > 0) {
+      await waitCaptcha(firms);
       const before = await remaining(f.id);
       let r;
       try {
@@ -62,15 +86,24 @@ async function main() {
       } catch (e: any) { log(`  ${f.shortName}: START XATO — ${e.message}; firma o'tkazib yuborildi`); break; }
       if (!r.restBatchId) break;
       log(`  ${f.shortName}: paket ${r.restBatchId} (${r.total} ta) boshlandi`);
+      let lastOk = 0, prevFailed = 0, failStreak = 0, aborted = false;
       for (;;) {
         await sleep(15_000);
         const p = await getRestBatch(r.restBatchId);
-        if (Date.now() - lastReport >= HOUR) { lastReport = Date.now(); await report(firms, 'SOATLIK HISOBOT'); }
+        await maybeReport(firms);
         if (!p || ['DONE', 'CANCELED', 'BLOCKED'].includes(p.phase)) {
           log(`  ${f.shortName}: paket tugadi — ok ${p?.ok ?? '?'}, xato ${p?.failed ?? '?'}, faza ${p?.phase}`);
           break;
         }
+        failStreak += p.failed - prevFailed; prevFailed = p.failed;
+        if (p.ok > lastOk) { lastOk = p.ok; failStreak = 0; }
+        if (failStreak >= 10 && !aborted) {
+          aborted = true;
+          abortRestBatch(r.restBatchId);
+          log(`  ${f.shortName}: ketma-ket ${failStreak} xato — paket to'xtatilmoqda, captcha kutiladi`);
+        }
       }
+      if (aborted) continue; // keyingi aylanishda waitCaptcha kutadi; siljishsiz hisoblanmaydi
       const after = await remaining(f.id);
       if (after >= before) { if (++stuck >= 3) { log(`  ${f.shortName}: 3 paketda siljish yo'q — to'xtatildi`); break; } await sleep(60_000); }
       else stuck = 0;
