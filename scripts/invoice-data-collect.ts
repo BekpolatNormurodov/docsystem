@@ -58,7 +58,9 @@ async function billingStatus(invoiceNo: string): Promise<{
 function mapStatus(raw: string): string {
   const r = raw.toUpperCase();
   if (r === 'PAID' || r === '1') return 'TO\'LANGAN';
-  if (r === 'NOT_PAID' || r === '0') return 'TO\'LANMAGAN';
+  if (r === 'USED') return 'ISHLATILGAN (sudda)';
+  if (r === 'PARTIALLY_PAID') return 'QISMAN TO\'LANGAN';
+  if (r === 'CREATED' || r === 'NOT_PAID' || r === '0') return 'TO\'LANMAGAN';
   if (r === 'CANCELLED' || r === 'CANCEL') return 'BEKOR';
   return raw;
 }
@@ -234,6 +236,7 @@ async function writeExcel(firmName: string, firmCode: string, rows: Row[], fileP
 
   const STATUS_COLORS: Record<string, string> = {
     "TO'LANGAN": 'FF70AD47',
+    'ISHLATILGAN (sudda)': 'FF9DC3E6',
     "TO'LANMAGAN": 'FFFF0000',
     'BEKOR': 'FFBFBFBF',
     'XATO': 'FFFFD700',
