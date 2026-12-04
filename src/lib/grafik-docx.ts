@@ -50,14 +50,31 @@ export function excelSerialToDate(serial: unknown): Date | null {
  *  LINIYASI muddatiga (≈72 oy) tushadi — sud hujjati (oferta/grafik) uchun bu noto'g'ri muddat.
  *  Toza funksiya (bazasiz) — grafik-pdf.ts shu yerdan oladi; loan-actual-close.ts qayta eksport qiladi. */
 export function hasActualClose(raw: unknown): boolean {
+  return actualCloseDate(raw) !== null;
+}
+
+/** `raw.date_actu_close` → Date. Portfel eksportiga qarab u Excel seriyasi (46139) YOKI matn
+ *  («26.04.2029», 2026-12-03 portfeli) bo'lib keladi. Matnni o'qimaslik har kreditni «muddati
+ *  noma'lum» qilib, oferta/grafikni 72 oylik liniya muddatiga tushirardi. */
+export function actualCloseDate(raw: unknown): Date | null {
   const v = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).date_actu_close : undefined;
-  return v != null && v !== '' && Number(v) > 0;
+  if (v == null || v === '') return null;
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v;
+  const s = String(v).trim();
+  const dmy = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+  if (dmy) return validYmd(+dmy[3]!, +dmy[2]!, +dmy[1]!);
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return validYmd(+iso[1]!, +iso[2]!, +iso[3]!);
+  return excelSerialToDate(s);
+}
+
+function validYmd(y: number, m: number, d: number): Date | null {
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d ? dt : null;
 }
 
 export function loanMaturity(loan: { dateClose: Date | null; raw?: unknown }): Date | null {
-  const raw = (loan?.raw ?? null) as Record<string, unknown> | null;
-  const actu = raw ? excelSerialToDate(raw['date_actu_close']) : null;
-  return actu ?? loan.dateClose;
+  return actualCloseDate(loan?.raw ?? null) ?? loan.dateClose;
 }
 
 /** Whole-month installment count between disbursement and maturity, day-aware so a

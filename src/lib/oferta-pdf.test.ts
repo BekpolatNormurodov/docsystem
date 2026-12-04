@@ -78,3 +78,17 @@ describe('ofertaCourtClause — 10.1.а bandidagi sud (ishning sudi)', () => {
     expect(ofertaCourtClause(null)).toBe('тегишли туманлараро судига');
   });
 });
+
+describe('date_actu_close as text (2026-12-03 portfolio)', () => {
+  it('reads «DD.MM.YYYY» as the real close → 36-month term, not the 72-month line', async () => {
+    const { hasActualClose, loanMaturity, termMonths } = await import('./grafik-docx');
+    const raw = { date_actu_close: '26.04.2029' };
+    expect(hasActualClose(raw)).toBe(true);
+    const mat = loanMaturity({ dateClose: new Date('2032-04-05T00:00:00Z'), raw })!;
+    expect(mat.toISOString().slice(0, 10)).toBe('2029-04-26');
+    expect(termMonths(new Date('2026-04-27T00:00:00Z'), mat)).toBe(36);
+    expect(hasActualClose({ date_actu_close: 46139 })).toBe(true);
+    expect(hasActualClose({ date_actu_close: '31.02.2029' })).toBe(false);
+    expect(hasActualClose({ date_actu_close: null })).toBe(false);
+  });
+});
