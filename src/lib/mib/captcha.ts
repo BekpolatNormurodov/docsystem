@@ -65,18 +65,11 @@ export class CaptchaSolver {
     let clean = text.replace(/[€€]/g, 'e').replace(/£/g, 'e').replace(/@/g, 'a').toLowerCase()
       .replace(/[|="?~`_\r\n]/g, ' ').trim();
     
-    // Agar matnda faqat bitta son bo'lsa (masalan: "йигирма саккиз")
-    const single = this.parseSingleNumber(clean);
-    if (single !== null && !clean.includes('+') && !clean.includes('-') && !clean.includes('*') && !clean.includes('минус') && !clean.includes('айириш') && !clean.includes('купайтириш')) {
-      return String(single);
-    }
-
     let op = '+';
-    if (clean.includes('-') || clean.includes('минус') || clean.includes('айириш')) op = '-';
+    if (clean.includes('-') || clean.includes('минус') || clean.includes('айириш') || clean.includes('ню')) op = '-';
     else if (clean.includes('*') || clean.includes('купайтириш')) op = '*';
-    if (!clean.includes('+') && !clean.includes('-') && !clean.includes('*')) {
-      clean = clean.replace(/([a-z0-9])t([a-z0-9])/i, '$1+$2');
-    }
+
+    // Agar '+' yoki '-' belgisi ko'rinmay qolgan bo'lsa (shunchaki ikkita son bo'lsa), ularni ajratamiz
     const parts = clean.split(/[+\-*/]/);
     if (parts.length >= 2) {
       const n1 = this.parseSingleNumber(parts[0]);
@@ -87,6 +80,31 @@ export class CaptchaSolver {
         if (op === '*') return String(n1 * n2);
       }
     }
+
+    // Bo'sh joy bilan ajratilgan so'zlardan 2 ta sonni topish
+    const words = clean.split(/\s+/);
+    const numTokens: { val: number; idx: number }[] = [];
+    for (let i = 0; i < words.length; i++) {
+      const num = this.parseSingleNumber(words[i]);
+      if (num !== null) {
+        numTokens.push({ val: num, idx: i });
+      }
+    }
+
+    if (numTokens.length >= 2) {
+      const n1 = numTokens[0].val;
+      const n2 = numTokens[1].val;
+      if (op === '+') return String(n1 + n2);
+      if (op === '-') return String(n1 - n2);
+      if (op === '*') return String(n1 * n2);
+    }
+
+    // Agar matnda faqat bitta son bo'lsa (masalan: "йигирма саккиз")
+    const single = this.parseSingleNumber(clean);
+    if (single !== null && !clean.includes('+') && !clean.includes('-') && !clean.includes('*')) {
+      return String(single);
+    }
+
     const numbers = clean.match(/\d+/g);
     if (numbers && numbers.length >= 2) {
       const num1 = parseInt(numbers[0]!, 10);
