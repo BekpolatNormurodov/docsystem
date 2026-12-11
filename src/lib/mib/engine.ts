@@ -186,16 +186,34 @@ export class MibEngine {
     const cleanAjaxUrl = new URL(ajaxUrl, `${this.baseUrl}/${baseUrl}`).href;
 
     let currentCaptchaImg: string | null = null;
-    const captchaImgMatch = tabHtml.match(/<img[^>]*alt="Защитный код"[^>]*src="([^"]+)"/i) || tabHtml.match(/<img[^>]*src="([^"]+)"/i);
-    if (captchaImgMatch) currentCaptchaImg = new URL(captchaImgMatch[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
+    const captchaImgMatch = tabHtml.match(/<img[^>]*alt="Защитный код"[^>]*src="([^"]+)"/i)
+      || tabHtml.match(/<img[^>]*src="([^"]*captcha[^"]*)"/i)
+      || tabHtml.match(/<img[^>]*src="([^"]+)"/i);
+    if (captchaImgMatch) {
+      let src = captchaImgMatch[1]!.replace(/&amp;/g, '&');
+      if (src.startsWith('./')) src = src.substring(2);
+      currentCaptchaImg = new URL(src, `${this.baseUrl}/${baseUrl}`).href;
+    }
 
     for (let attempt = 1; attempt <= CAPTCHA_ATTEMPTS; attempt++) {
       let secureCode: string | null = null;
       if (currentCaptchaImg) {
         try {
-          const imgRes = await this.request(currentCaptchaImg);
+          const imgRes = await this.request(currentCaptchaImg, {
+            headers: {
+              'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
+              'Referer': `${this.baseUrl}/${baseUrl}`
+            }
+          });
+          const contentType = imgRes.headers.get('content-type') || '';
           const imgBuffer = Buffer.from(await imgRes.arrayBuffer());
-          secureCode = await this.captchaSolver.solve(imgBuffer);
+          
+          // Agar server rasm o'rniga HTML/text qaytarsa, captcha solver yiqilmasligi uchun tekshiramiz
+          if (imgBuffer.length > 100 && (contentType.includes('image') || !imgBuffer.subarray(0, 50).toString('utf-8').includes('<html'))) {
+            secureCode = await this.captchaSolver.solve(imgBuffer);
+          } else {
+            this.log(`captcha resursi rasm emas (Content-Type: ${contentType}, length: ${imgBuffer.length})`);
+          }
         } catch (e) { this.log(`captcha yuklanmadi: ${(e as Error).message}`); }
       }
 

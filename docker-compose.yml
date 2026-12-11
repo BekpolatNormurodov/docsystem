@@ -137,8 +137,8 @@ services:
     restart: unless-stopped
     logging: *default-logging
     # chromium writes shared-memory to /dev/shm; Docker's 64MB default makes it crash under parallel
-    # rendering. 1GB is comfortable headroom for a high WORKER_CONCURRENCY on a big-CPU backend.
-    shm_size: "1gb"
+    # rendering. 2GB is comfortable headroom for a high WORKER_CONCURRENCY on a big-CPU backend.
+    shm_size: "2gb"
     # DEPLOY KETAYOTGAN ZIP'NI O'LDIRMASIN.
     #
     # Docker `stop` ning standart muddati 10 soniya, keyin SIGKILL. 616 mijozlik ZIP ~10

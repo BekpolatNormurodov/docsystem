@@ -88,14 +88,19 @@ export class CaptchaSolver {
 
   async solve(imageBuffer: Buffer): Promise<string | null> {
     if (!this.ready) await this.init();
-    if (!this.worker) return null;
+    if (!this.worker || !imageBuffer || imageBuffer.length === 0) return null;
     let calculated: string | null = null;
-    for (const psm of ['8', '7', '3', '11', '6']) {
-      await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
-      const ret = await this.worker.recognize(imageBuffer);
-      const txt = ret.data.text.trim();
-      const ans = this.evaluateExpression(txt);
-      if (ans !== null) { calculated = ans; break; }
+    try {
+      for (const psm of ['8', '7', '3', '11', '6']) {
+        await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
+        const ret = await this.worker.recognize(imageBuffer);
+        const txt = ret.data?.text?.trim() || '';
+        const ans = this.evaluateExpression(txt);
+        if (ans !== null) { calculated = ans; break; }
+      }
+    } catch (err) {
+      console.error('[CaptchaSolver] Error processing image buffer:', err);
+      return null;
     }
     return calculated;
   }
