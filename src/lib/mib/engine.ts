@@ -186,13 +186,19 @@ export class MibEngine {
     const cleanAjaxUrl = new URL(ajaxUrl, `${this.baseUrl}/${baseUrl}`).href;
 
     let currentCaptchaImg: string | null = null;
+    // MIB captchasi uchun aniq teg selektori: alt="Защитный код", data-sc-captcha yoki antiCache URL
     const captchaImgMatch = tabHtml.match(/<img[^>]*alt="Защитный код"[^>]*src="([^"]+)"/i)
-      || tabHtml.match(/<img[^>]*src="([^"]*captcha[^"]*)"/i)
-      || tabHtml.match(/<img[^>]*src="([^"]+)"/i);
+      || tabHtml.match(/<img[^>]*data-sc-captcha="([^"]+)"/i)
+      || tabHtml.match(/<img[^>]*src="([^"]*antiCache=[^"]*)"/i)
+      || tabHtml.match(/<img[^>]*src="([^"]*captcha[^"]*)"/i);
+    
     if (captchaImgMatch) {
       let src = captchaImgMatch[1]!.replace(/&amp;/g, '&');
       if (src.startsWith('./')) src = src.substring(2);
-      currentCaptchaImg = new URL(src, `${this.baseUrl}/${baseUrl}`).href;
+      // Agar src resurs bo'lsa to'liq URL yasaymiz
+      if (src.startsWith('http') || src.includes('/') || src.includes('.')) {
+        currentCaptchaImg = new URL(src, `${this.baseUrl}/${baseUrl}`).href;
+      }
     }
 
     for (let attempt = 1; attempt <= CAPTCHA_ATTEMPTS; attempt++) {
