@@ -153,24 +153,8 @@ export class MibEngine {
       pageRes = await this.request(currentUrl, { headers: { Referer: prevUrl } });
     }
 
-    let pageHtml = await pageRes.text();
-
-    const metaRefreshMatch = pageHtml.match(/<meta[^>]*http-equiv=["']refresh["'][^>]*content=["'][^"']*url=([^"']+)["']/i);
-    if (metaRefreshMatch) {
-      const prevUrl = currentUrl;
-      currentUrl = new URL(metaRefreshMatch[1]!.trim(), currentUrl).href;
-      pageRes = await this.request(currentUrl, { headers: { Referer: prevUrl } });
-      for (let redirectCount = 0; redirectCount < 5; redirectCount++) {
-        if (!REDIRECTS.includes(pageRes.status)) break;
-        const loc = pageRes.headers.get('location');
-        if (!loc) break;
-        const pUrl = currentUrl;
-        currentUrl = new URL(loc, currentUrl).href;
-        pageRes = await this.request(currentUrl, { headers: { Referer: pUrl } });
-      }
-      pageHtml = await pageRes.text();
-    }
-    return pageHtml;
+    return await pageRes.text();
+  }
   }
 
   async searchDebtsByPinfl(pinfl: string, debtPageHtml: string): Promise<Step10Result> {
