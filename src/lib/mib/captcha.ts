@@ -40,10 +40,11 @@ export class CaptchaSolver {
     if (/^\d+$/.test(token)) return parseInt(token, 10);
     if (/(?:нол|нул|nol|zero)/i.test(token)) return 0;
     if (/(?:ўттиз|оттиз|ottiz|o.?ttiz|ytt)/i.test(token)) return 30;
+    const ONES_PATTERN = '(?:бир|икки|ики|уч|тўрт|торт|беш|бэш|олти|олты|етти|ети|саккиз|сак|тўққиз|тоққиз|toqqiz|sakkiz|yetti|olti|besh|tort|uch|ikki|bir)';
     for (const one of ONES) {
       if (one.regex.test(token)) {
         if (/(?:йигирма|йигир|yigirma|yugurma|yigir|yug)/i.test(token)) return 20 + one.val;
-        if (/^(?:ўн|он|on|yn|yh|yн|vh)\s+/i.test(token)) return 10 + one.val;
+        if (new RegExp(`(?:ўн|он|on|yn|yh|yн|vh)\\s*${ONES_PATTERN}`, 'i').test(token)) return 10 + one.val;
         return one.val;
       }
     }
