@@ -86,9 +86,15 @@ export class CaptchaSolver {
       return String(resVal);
     }
 
-    // Agar matnda faqat bitta son bo'lsa (masalan: "йигирма саккиз")
-    const single = this.parseSingleNumber(clean);
-    if (single !== null && !hasMinus && !hasMultiply && !clean.includes('+')) {
+    // MIB captchasi matematik misol (0..30): javob 0 dan 60 gacha bo'lishi kerak.
+    // Xotirda OCR tasodifiy 3 xonali shovqinlarni ("294") bermasligi uchun tekshiramiz.
+    const isValidMathResult = (v: string | null) => {
+      if (v === null) return false;
+      const num = parseInt(v, 10);
+      return !isNaN(num) && num >= 0 && num <= 60;
+    };
+
+    if (isValidMathResult(single) && !hasMinus && !hasMultiply && !clean.includes('+')) {
       return String(single);
     }
 
@@ -99,7 +105,7 @@ export class CaptchaSolver {
       const resVal = op === '+' ? (num1 + num2) : (op === '-' ? Math.abs(num1 - num2) : (num1 * num2));
       return String(resVal);
     }
-    return single !== null ? String(single) : null;
+    return isValidMathResult(single) ? String(single) : null;
   }
 
   async solve(imageBuffer: Buffer): Promise<string | null> {
