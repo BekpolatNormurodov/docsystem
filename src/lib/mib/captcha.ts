@@ -61,24 +61,12 @@ export class CaptchaSolver {
 
   evaluateExpression(text: string): string | null {
     if (!text) return null;
+    const hasMinus = text.includes('-') || text.includes('—') || text.includes('–') || /минус|айириш|ню/i.test(text);
+    const hasMultiply = text.includes('*') || /купайтириш/i.test(text);
+    const op = hasMinus ? '-' : (hasMultiply ? '*' : '+');
+
     let clean = text.replace(/[€€]/g, 'e').replace(/£/g, 'e').replace(/@/g, 'a').toLowerCase()
       .replace(/[|="?~`_\r\n—–-]/g, ' ').trim();
-    
-    let op = '+';
-    if (text.includes('-') || text.includes('—') || text.includes('–') || clean.includes('минус') || clean.includes('айириш') || clean.includes('ню')) op = '-';
-    else if (clean.includes('*') || clean.includes('купайтириш')) op = '*';
-
-    // Agar '+' yoki '-' belgisi ko'rinmay qolgan bo'lsa (shunchaki ikkita son bo'lsa), ularni ajratamiz
-    const parts = clean.split(/[+\-*/]/);
-    if (parts.length >= 2) {
-      const n1 = this.parseSingleNumber(parts[0]);
-      const n2 = this.parseSingleNumber(parts[1]);
-      if (n1 !== null && n2 !== null) {
-        if (op === '+') return String(n1 + n2);
-        if (op === '-') return String(n1 - n2);
-        if (op === '*') return String(n1 * n2);
-      }
-    }
 
     // Bo'sh joy bilan ajratilgan so'zlardan 2 ta sonni topish
     const words = clean.split(/\s+/);
@@ -100,7 +88,7 @@ export class CaptchaSolver {
 
     // Agar matnda faqat bitta son bo'lsa (masalan: "йигирма саккиз")
     const single = this.parseSingleNumber(clean);
-    if (single !== null && !clean.includes('+') && !clean.includes('-') && !clean.includes('*')) {
+    if (single !== null && !hasMinus && !hasMultiply && !clean.includes('+')) {
       return String(single);
     }
 
