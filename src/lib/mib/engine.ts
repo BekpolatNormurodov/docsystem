@@ -144,7 +144,8 @@ export class MibEngine {
     let pageRes = await this.request(currentUrl, { headers: { Referer: `${this.baseUrl}/home` } });
 
     // MIB Wicket sessiyasi ketma-ket 2-3 marta redirect (302) beradi. Ularning hammasidan bosqichma-bosqich o'tamiz.
-    while (REDIRECTS.includes(pageRes.status)) {
+    for (let redirectCount = 0; redirectCount < 5; redirectCount++) {
+      if (!REDIRECTS.includes(pageRes.status)) break;
       const loc = pageRes.headers.get('location');
       if (!loc) break;
       const prevUrl = currentUrl;
