@@ -47,12 +47,12 @@ export class CaptchaSolver {
     if (/(?:ўттиз|оттиз|ottiz|o.?ttiz|ytt)/i.test(token)) return 30;
     for (const one of ONES) {
       if (one.regex.test(token)) {
-        if (/(?:йигирма|йигир|yigirma|yugurma|yigir|yug)/i.test(token)) return 20 + one.val;
+        if (/(?:йигирма|йигир|иирма|иирм|yigirma|yugurma|yigir|yug)/i.test(token)) return 20 + one.val;
         if (/(?:ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб|ўнеби)/i.test(token)) return 10 + one.val;
         return one.val;
       }
     }
-    if (/(?:йигирма|йигир|yigirma|yugurma|yigir|yug)/i.test(token)) return 20;
+    if (/(?:йигирма|йигир|иирма|иирм|yigirma|yugurma|yigir|yug)/i.test(token)) return 20;
     if (/(?:ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб)/i.test(token)) return 10;
     const d = token.match(/\d+/);
     if (d) return parseInt(d[0], 10);
