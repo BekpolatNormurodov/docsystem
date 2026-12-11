@@ -7,8 +7,8 @@ import { decodeEntities, isPersonName } from './breakdown';
 
 const REDIRECTS = [301, 302, 303, 307, 308];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-// mib.uz captchasi (so'z bilan yozilgan matematika) OCR uchun og'ir — ko'proq urinish = ko'proq imkon.
-const CAPTCHA_ATTEMPTS = 10;
+// mib.uz captchasi uchun urinishlar soni 2 ga tushirildi (blokirovkaga tushmaslik va ortiqcha so'rov yubormaslik uchun).
+const CAPTCHA_ATTEMPTS = 2;
 
 export interface Step10Case { workNumber: string; monitoringUrl: string | null; creditor: string | null }
 export interface Step10Result {
