@@ -155,7 +155,6 @@ export class MibEngine {
 
     return await pageRes.text();
   }
-  }
 
   async searchDebtsByPinfl(pinfl: string, debtPageHtml: string): Promise<Step10Result> {
     const baseMatch = debtPageHtml.match(/Wicket\.Ajax\.baseUrl="([^"]*)";/);
