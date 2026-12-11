@@ -2,7 +2,8 @@
 // the long-running server process carries the work; progress/state live in the Job/Snapshot rows.
 import { prisma } from './db';
 import { importPortfolio } from './import-portfolio';
-import { parseExclusionPinfls } from './parse-exclusion';
+import { parseExclusionList } from './parse-exclusion';
+import { narrowExclusionToListedLoans } from './exclusion-narrow';
 import { syncCasesFromSnapshot } from './konveyer';
 
 /**
@@ -26,7 +27,8 @@ export async function runImportJob(
 
   try {
     // Sud (istisno) fayli ixtiyoriy — berilmasa hech kim istisno qilinmaydi (bo'sh to'plam).
-    const excluded = exclusionPath ? await parseExclusionPinfls(exclusionPath) : new Set<string>();
+    const list = exclusionPath ? await parseExclusionList(exclusionPath) : null;
+    const excluded = list?.pinfls ?? new Set<string>();
 
     const result = await importPortfolio(
       portfolioPath,
@@ -39,6 +41,13 @@ export async function runImportJob(
       },
       excluded,
     );
+    // Ro'yxatda Kredit ID bo'lsa — faqat ro'yxatdagi (PINFL, firma) kreditlari qoladi; odamning
+    // ro'yxatga kiritilmagan boshqa firmadagi kreditlari ish bo'lib ketmaydi.
+    if (list?.loanKeys) {
+      const n = await narrowExclusionToListedLoans(snapshotId, list.loanKeys);
+      result.excludedCount = n.kept;
+      console.log(`[import] exclusion narrowed by Kredit ID: kept ${n.kept}, unmarked ${n.unmarked}, pinfl-only fallback ${n.fallbackPinfls}`);
+    }
 
     await prisma.job.updateMany({
       where: { id: jobId },

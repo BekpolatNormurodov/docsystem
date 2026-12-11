@@ -24,6 +24,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const MAX_SMS_ATTEMPTS = 3;
 // Navbat tugagach detalsiz qolgan bizniki ishlar uchun mijoz jami shuncha martagacha qayta tekshiriladi.
 const MAX_DETAIL_ATTEMPTS = 6;
+// Qayta qidiruvda shu muddat ichida tortilgan ijro detali qayta ishlatiladi (SMS so'ralmaydi).
+const DETAIL_REUSE_MS = 7 * 24 * 3600_000;
 // Bir vaqtда «uchishда» tutiladigan SMS soni (pipeline oynasi). mib.uz bitta sessiyada bir necha
 // verifikatsiyani ochiq tutadi (jonli sinov) va formaга ~3 marta kod kiritishga ruxsat beradi.
 const SMS_WINDOW = 3;
@@ -402,7 +404,8 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     if (bad && attemptNo < MAX_SMS_ATTEMPTS) {
       // Biror SMS kelmadi — mijozni QAYTA NAVBATGA (PENDING). Ishlar o'chiriladi (qayta urinishда
       // dublikat bo'lmasin). «attempts asc» tartibi tufayli qolganlari tugagach qayta olinadi.
-      await prisma.mibCase.deleteMany({ where: { clientId } });
+      // Detali tortilgan ishlar saqlanadi — qayta urinishda ular SMS'siz qayta ishlatiladi (DETAIL_REUSE_MS).
+      await prisma.mibCase.deleteMany({ where: { clientId, archivedAt: null, detailFetchedAt: null } });
       await prisma.mibClient.update({ where: { id: clientId }, data: { status: 'PENDING', error: `SMS kelmadi — qayta urinadi (${attemptNo}/${MAX_SMS_ATTEMPTS})` } });
       log(`${pinfl} ↻ SMS kelmadi — qayta navbatga (${attemptNo}/${MAX_SMS_ATTEMPTS})`);
     } else {
@@ -644,8 +647,19 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         await bump(); return true;
       }
       await prisma.mibClient.update({ where: { id: client.id }, data: { fio2: search.fio || null, totalDebt: search.totalDebt || null, currentDebt: search.currentDebt || null } });
-      await prisma.mibCase.deleteMany({ where: { clientId: client.id } });
-      let ours = 0, other = 0;
+      // Shu ijro raqami uchun YAQINDA (DETAIL_REUSE_MS ichida) tortilgan detal bo'lsa — qayta SMS so'ramaymiz,
+      // o'sha qatorni saqlaymiz. Qayta tekshiruvda (masalan 2026-12-01: 2-sahifadagi ishlar tushib qolgan
+      // 444 mijoz) SMS faqat YANGI chiqqan ishlarga ketadi. Qolgan faol qatorlar o'chiriladi (arxivga tegilmaydi).
+      const fresh = await prisma.mibCase.findMany({
+        where: { clientId: client.id, archivedAt: null, detailFetchedAt: { gte: new Date(Date.now() - DETAIL_REUSE_MS) } },
+        orderBy: { detailFetchedAt: 'desc' },
+      });
+      const reuse = new Map<string, (typeof fresh)[number]>();
+      const liveWns = new Set(search.cases.map((c) => c.workNumber));
+      for (const r of fresh) if (liveWns.has(r.workNumber) && !reuse.has(r.workNumber)) reuse.set(r.workNumber, r);
+      const keepIds = [...reuse.values()].map((r) => r.id);
+      await prisma.mibCase.deleteMany({ where: { clientId: client.id, archivedAt: null, id: { notIn: keepIds } } });
+      let ours = 0, other = 0, reused = 0;
       const ourItems: { workNumber: string; monitoringUrl: string; caseId: number }[] = [];
       for (const c of search.cases) {
         // Kreditor null/bo'sh bo'lsa (Step10 parse aniqlay olmadi — masalan «Ундирувчи» sanog'i ish
@@ -661,6 +675,14 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         // Chuqur tortish qarori — kengroq (recall): resolveCreditor target desa YOKI creditorIsOurs desa,
         // YOKI mask bo'sh (fail-safe). Klassifikatsiya baribir maskadan aniq bo'ladi.
         const isOurs = credStr === '' ? true : (f0.isTarget || creditorIsOurs(credStr, firmWordsList));
+        const prev = reuse.get(c.workNumber);
+        if (prev) {
+          // Detal tayyor — faqat yangi monitoring havolasini yozamiz (detal maydonlari o'zgarmaydi).
+          await prisma.mibCase.updateMany({ where: { id: prev.id }, data: { monitoringUrl: c.monitoringUrl ?? prev.monitoringUrl } });
+          if (isOurs || prev.isTargetFirm) ours += 1; else other += 1;
+          reused += 1;
+          continue;
+        }
         const caseRow = await prisma.mibCase.create({ data: { clientId: client.id, workNumber: c.workNumber, monitoringUrl: c.monitoringUrl ?? null, creditor: c.creditor ?? null, firmName: f0.name, firmInn: f0.inn, isTargetFirm: f0.isTarget } });
         if (!isOurs) { other += 1; await prisma.mibCase.updateMany({ where: { id: caseRow.id }, data: { error: 'Boshqa kreditor — detal olinmadi' } }); continue; }
         ours += 1;
@@ -677,6 +699,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         await sleep(inflight.length ? 400 : 1200);
         return true;
       }
+      if (reused) log(`${client.pinfl} · ${reused} ta ish detali qayta ishlatildi (SMS'siz), yangi: ${ourItems.length}`);
       cliMeta.set(client.id, { cases: search.cases.length, ours, other });
       cliAttempt.set(client.id, attemptNo);
       if (ourItems.length === 0) { await finalizeClient(client.id, client.pinfl); return true; }

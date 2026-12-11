@@ -29,6 +29,9 @@ x-app-env: &app-env
     # itself (same public IP, different NAT path — see docker/cabinet-proxy). Route ONLY cabinet.sud.uz
     # calls (src/lib/cabinet/api.ts) through the host-network cabinet-proxy sidecar via HTTP CONNECT.
     CABINET_PROXY_URL: "http://host.docker.internal:3128"
+    # true → HAMMA tashqi so'rov (MIB, sud, hippo, …) Mac internetidan chiqadi; false → serverning o'zidan.
+    # Qiymat .env.production'da. src/lib/egress.ts + docker/cabinet-proxy/proxy.js + scripts/mac-tunnel.sh
+    MAC_TUNNEL: "${MAC_TUNNEL:-}"
     # ⛔ YAKUNIY SUDGA YUBORISH kaliti. "1" bo'lsa tizim ADOLAT'da tayyorlangan ishni
     # send-to-court bilan RASMAN sudga topshiradi — bu QAYTARIB BO'LMAYDI va real
     # odamlarga qarshi real da'vo ochiladi. Bo'sh/boshqa qiymatda ish ADOLAT'da to'liq
@@ -120,6 +123,9 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      # `up web worker` (update.sh) must also recreate the sidecar when its image/env changed.
+      cabinet-proxy:
+        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:5200/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 15s
@@ -167,6 +173,9 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      # `up web worker` (update.sh) must also recreate the sidecar when its image/env changed.
+      cabinet-proxy:
+        condition: service_started
     # The worker has no HTTP port; verify the poll loop process is alive (restart policy covers crashes,
     # this just surfaces a dead worker in `docker ps`). The `[s]rc` bracket-glob stops pgrep from
     # matching its OWN command line (which literally contains the pattern), which would always pass.
@@ -194,6 +203,9 @@ services:
       # CABINET_UPSTREAM_PROXY in .env.production to a CONNECT proxy that CAN reach it
       # (e.g. a reverse-SSH tunnel to a laptop/VPS: "127.0.0.1:3130"). Empty → direct.
       UPSTREAM_PROXY: "${CABINET_UPSTREAM_PROXY:-}"
+      # One switch for everything: true → all egress via the Mac tunnel (CABINET_UPSTREAM_PROXY or
+      # 127.0.0.1:3130), false → direct even if CABINET_UPSTREAM_PROXY is set, unset → as above.
+      MAC_TUNNEL: "${MAC_TUNNEL:-}"
 
   # ── nginx + certbot OLIB TASHLANDI (2026-09-08) ──────────────────────────────────────────
   # Host 80/443 ni `fininvest-nginx` (fininvest stackining edge'i) egallaydi va u
