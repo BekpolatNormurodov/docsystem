@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { MibEngine } from './engine';
+import { pushMibLog } from './log-buffer';
 
 const VERSION = 1;
 const PREFIX = 'mib-sc-v' + VERSION + '|';
@@ -110,7 +111,9 @@ export class MibSecureClient {
         if (resData.error) {
           if (resData.error === 'sc_rate_limited') {
             const waitSec = Math.max(10, resData.retryAfter || 15);
-            console.log(`[MibSecureClient] Rate limited! ${waitSec} soniya kutilmoqda...`);
+            const msg = `[mib] ⏸ MIB serveri Rate Limit berdi! ${waitSec} soniya (${Math.ceil(waitSec / 60)} daqiqa) avto-kutish...`;
+            console.log(msg);
+            try { pushMibLog(msg); } catch { /* ignore */ }
             await new Promise(r => setTimeout(r, waitSec * 1000));
             await this.handshake();
             continue;
