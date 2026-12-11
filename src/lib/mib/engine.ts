@@ -3,6 +3,7 @@
 // Flow: initSession → getDebtSearchPage → searchDebtsByPinfl (captcha) → [per case] prepareAndRequestSms
 // (captcha) → submitSmsCode (OTP) → fetchExecutionDetails (Step 19).
 import { CaptchaSolver } from './captcha';
+import { MibSecureClient } from './secure-client';
 import { decodeEntities, isPersonName } from './breakdown';
 
 const REDIRECTS = [301, 302, 303, 307, 308];
@@ -178,17 +179,21 @@ export class MibEngine {
     if (!ajaxUrl) throw new Error('Wicket PINFL AJAX yoki Form URL topilmadi.');
     const cleanAjaxUrl = new URL(ajaxUrl, `${this.baseUrl}/${baseUrl}`).href;
 
+    let currentCaptchaCid = (tabHtml.match(/data-sc-captcha="([^"]+)"/i) || [])[1];
+    let secureClient: MibSecureClient | null = null;
+    if (currentCaptchaCid) {
+      secureClient = new MibSecureClient(this, `${this.baseUrl}/sc`);
+    }
+
     let currentCaptchaImg: string | null = null;
     // MIB captchasi uchun aniq teg selektori: alt="Защитный код", data-sc-captcha yoki antiCache URL
     const captchaImgMatch = tabHtml.match(/<img[^>]*alt="Защитный код"[^>]*src="([^"]+)"/i)
-      || tabHtml.match(/<img[^>]*data-sc-captcha="([^"]+)"/i)
       || tabHtml.match(/<img[^>]*src="([^"]*antiCache=[^"]*)"/i)
       || tabHtml.match(/<img[^>]*src="([^"]*captcha[^"]*)"/i);
     
     if (captchaImgMatch) {
       let src = captchaImgMatch[1]!.replace(/&amp;/g, '&');
       if (src.startsWith('./')) src = src.substring(2);
-      // Agar src resurs bo'lsa to'liq URL yasaymiz
       if (src.startsWith('http') || src.includes('/') || src.includes('.')) {
         currentCaptchaImg = new URL(src, `${this.baseUrl}/${baseUrl}`).href;
       }
@@ -196,7 +201,21 @@ export class MibEngine {
 
     for (let attempt = 1; attempt <= CAPTCHA_ATTEMPTS; attempt++) {
       let secureCode: string | null = null;
-      if (currentCaptchaImg) {
+
+      // 1-ustuvorlik: MibSecure (ECDH/AES-256-GCM shifrlangan captcha)
+      if (currentCaptchaCid && secureClient) {
+        try {
+          const imgBuffer = await secureClient.fetchCaptchaImage(currentCaptchaCid);
+          if (imgBuffer && imgBuffer.length > 100) {
+            secureCode = await this.captchaSolver.solve(imgBuffer);
+          }
+        } catch (e) {
+          this.log(`secure captcha yuklanmadi: ${(e as Error).message}`);
+        }
+      }
+
+      // 2-ustuvorlik: Oddiy HTTP captcha URL
+      if (!secureCode && currentCaptchaImg) {
         try {
           const imgRes = await this.request(currentCaptchaImg, {
             headers: {
@@ -207,11 +226,8 @@ export class MibEngine {
           const contentType = imgRes.headers.get('content-type') || '';
           const imgBuffer = Buffer.from(await imgRes.arrayBuffer());
           
-          // Agar server rasm o'rniga HTML/text qaytarsa, captcha solver yiqilmasligi uchun tekshiramiz
           if (imgBuffer.length > 100 && (contentType.includes('image') || !imgBuffer.subarray(0, 50).toString('utf-8').includes('<html'))) {
             secureCode = await this.captchaSolver.solve(imgBuffer);
-          } else {
-            this.log(`captcha resursi rasm emas (Content-Type: ${contentType}, length: ${imgBuffer.length})`);
           }
         } catch (e) { this.log(`captcha yuklanmadi: ${(e as Error).message}`); }
       }
