@@ -6,6 +6,8 @@ const basePath = (process.env.NEXT_PUBLIC_BASE_PATH || '').trim().replace(/\/+$/
 const nextConfig = {
   ...(basePath ? { basePath } : {}),
   experimental: {
+    // src/instrumentation.ts — MAC_TUNNEL kaliti (src/lib/egress.ts) server ishga tushganda qo'llanadi.
+    instrumentationHook: true,
     // `iconsax-react` is a huge barrel: a named import of ~28 icons otherwise drags the WHOLE package
     // (thousands of modules) into every route's dev compile — the main cause of 15–20s "Compiling…".
     // This rewrites the barrel import into direct per-icon deep imports, so only the used icons compile.

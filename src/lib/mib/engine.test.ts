@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MibEngine } from './engine';
+import { MibEngine, debtSearchLink } from './engine';
 
 const e = new MibEngine();
 const cur = 'https://mib.uz/AAA/XFOb0';
@@ -16,4 +16,15 @@ describe('nextResultPageUrl', () => {
   it('sahifalash yo\'q — null', () => {
     expect(e.nextResultPageUrl('<div>no pager</div>', cur)).toBeNull();
   });
+});
+
+describe('debtSearchLink', () => {
+  it('eski menyu havolasi', () => {
+    expect(debtSearchLink('<a href="home">Бош саҳифа</a><a href="./AAA/x">\n Қарздорликни текшириш</a>')).toBe('./AAA/x');
+  });
+  it('yangi kartochka (matn <h4> ichida), qo\'shni kartochka havolasi olinmaydi', () => {
+    const tile = (href: string, t: string) => `<a href="${href}" class="inner-box-link"><div><span class="icon"></span><h4>${t}</h4></div></a>`;
+    expect(debtSearchLink(tile('./BBB/1', 'Автотранспортни текшириш') + tile('./CCC/2', 'Қарздорликни текшириш'))).toBe('./CCC/2');
+  });
+  it('havola yo\'q — null', () => expect(debtSearchLink('<a href="#">Хизматлар</a>')).toBeNull());
 });
