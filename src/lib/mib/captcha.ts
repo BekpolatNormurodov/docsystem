@@ -58,7 +58,7 @@ export class CaptchaSolver {
   evaluateExpression(text: string): string | null {
     if (!text) return null;
     let clean = text.replace(/[€€]/g, 'e').replace(/£/g, 'e').replace(/@/g, 'a').toLowerCase()
-      .replace(/[|="?]/g, '').trim();
+      .replace(/[|="?~`_\r\n]/g, ' ').trim();
     let op = '+';
     if (clean.includes('-') || clean.includes('минус') || clean.includes('айириш')) op = '-';
     else if (clean.includes('*') || clean.includes('купайтириш')) op = '*';
@@ -75,14 +75,13 @@ export class CaptchaSolver {
         if (op === '*') return String(n1 * n2);
       }
     }
-    const mathMatch = clean.match(/(\d+)\s*([+\-*/])\s*(\d+)/);
-    if (mathMatch) {
-      const num1 = parseInt(mathMatch[1]!, 10);
-      const o = mathMatch[2];
-      const num2 = parseInt(mathMatch[3]!, 10);
-      if (o === '+') return String(num1 + num2);
-      if (o === '-') return String(num1 - num2);
-      if (o === '*') return String(num1 * num2);
+    const numbers = clean.match(/\d+/g);
+    if (numbers && numbers.length >= 2) {
+      const num1 = parseInt(numbers[0]!, 10);
+      const num2 = parseInt(numbers[1]!, 10);
+      if (op === '+') return String(num1 + num2);
+      if (op === '-') return String(num1 - num2);
+      if (op === '*') return String(num1 * num2);
     }
     return null;
   }
