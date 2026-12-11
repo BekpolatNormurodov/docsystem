@@ -209,6 +209,11 @@ export class MibEngine {
           const imgBuffer = await secureClient.fetchCaptchaImage(currentCaptchaCid);
           if (imgBuffer && imgBuffer.length > 100) {
             secureCode = await this.captchaSolver.solve(imgBuffer);
+            if (secureCode) {
+              this.log(`[captcha] MibSecure decros OCR yechildi -> ${secureCode}`);
+            } else {
+              this.log(`[captcha] MibSecure decros OCR o'qiy olmadi (attempt ${attempt}/${CAPTCHA_ATTEMPTS})`);
+            }
           }
         } catch (e) {
           this.log(`secure captcha yuklanmadi: ${(e as Error).message}`);
