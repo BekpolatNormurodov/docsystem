@@ -161,10 +161,12 @@ export class MibEngine {
   async searchDebtsByPinfl(pinfl: string, debtPageHtml: string): Promise<Step10Result> {
     const baseMatch = debtPageHtml.match(/Wicket\.Ajax\.baseUrl="([^"]*)";/);
     const baseUrl = baseMatch ? baseMatch[1]! : '';
-    const tabMatch = debtPageHtml.match(/id="tab_pinfl"[\s\S]*?<\/form>/i);
-    const tabHtml = tabMatch ? tabMatch[0] : debtPageHtml;
-    const formId = (tabHtml.match(/<form[^>]*id="([^"]+)"/i) || [])[1] || 'id7';
-    const buttonId = (tabHtml.match(/<button[^>]*id="([^"]+)"/i) || [])[1] || 'id8';
+    
+    // PINFL formasini aniq topish (name="pinfl" bo'lgan form)
+    const pinflFormMatch = debtPageHtml.match(/<form[^>]*>[\s\S]*?name="pinfl"[\s\S]*?<\/form>/i);
+    const tabHtml = pinflFormMatch ? pinflFormMatch[0] : debtPageHtml;
+    const formId = (tabHtml.match(/<form[^>]*id="([^"]+)"/i) || [])[1] || 'id9';
+    const buttonId = (tabHtml.match(/<button[^>]*id="([^"]+)"/i) || [])[1] || 'ida';
 
     let ajaxUrl: string | null = null;
     const formHandlerMatch = debtPageHtml.match(new RegExp(`Wicket\\.Ajax\\.ajax\\(\\{"u":"([^"]+)".*?"f":"${formId}"`));
