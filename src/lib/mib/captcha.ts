@@ -95,9 +95,8 @@ export class CaptchaSolver {
     if (numbers && numbers.length >= 2) {
       const num1 = parseInt(numbers[0]!, 10);
       const num2 = parseInt(numbers[1]!, 10);
-      if (op === '+') return String(num1 + num2);
-      if (op === '-') return String(num1 - num2);
-      if (op === '*') return String(num1 * num2);
+      const resVal = op === '+' ? (num1 + num2) : (op === '-' ? Math.abs(num1 - num2) : (num1 * num2));
+      return String(resVal);
     }
     return single !== null ? String(single) : null;
   }
