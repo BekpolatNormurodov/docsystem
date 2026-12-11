@@ -3,6 +3,7 @@
 // logging dropped (a long-running worker keeps one shared tesseract worker in memory).
 import path from 'node:path';
 import os from 'node:os';
+import fs from 'node:fs';
 import { createWorker, type Worker } from 'tesseract.js';
 
 // Load the OCR language model from a BUNDLED file (tessdata/eng.traineddata), NOT the CDN — the prod
