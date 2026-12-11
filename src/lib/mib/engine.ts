@@ -129,7 +129,7 @@ export class MibEngine {
   }
 
   async getDebtSearchPage(homeHtml: string): Promise<string> {
-    // MIB bosh sahifasida "Қарздорликни текшириш" silskasi va kartasi har xil HTML tuzilishda kelishi mumkin
+    // MIB bosh sahifasida "Қарздорликни текшириш" kartasi silskasini topamiz
     const links = Array.from(homeHtml.matchAll(/<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi));
     const cardMatch = links.find(m => m[2].includes('Қарздорликни текшириш'));
     
@@ -142,16 +142,17 @@ export class MibEngine {
 
     let currentUrl = new URL(rawHref, `${this.baseUrl}/home`).href;
     let pageRes = await this.request(currentUrl, { headers: { Referer: `${this.baseUrl}/home` } });
-    let pageHtml = await pageRes.text();
 
+    // MIB Wicket sessiyasi ketma-ket 2-3 marta redirect (302) beradi. Ularning hammasidan bosqichma-bosqich o'tamiz.
     while (REDIRECTS.includes(pageRes.status)) {
       const loc = pageRes.headers.get('location');
       if (!loc) break;
       const prevUrl = currentUrl;
       currentUrl = new URL(loc, currentUrl).href;
       pageRes = await this.request(currentUrl, { headers: { Referer: prevUrl } });
-      pageHtml = await pageRes.text();
     }
+
+    let pageHtml = await pageRes.text();
 
     const metaRefreshMatch = pageHtml.match(/<meta[^>]*http-equiv=["']refresh["'][^>]*content=["'][^"']*url=([^"']+)["']/i);
     if (metaRefreshMatch) {
