@@ -19,7 +19,7 @@ const ONES: Ones[] = [
   { val: 5, regex: /(?:беш|бэш|6e[lwus]+|be[lwus]+|besh|gew[s]*|6ew|6elu)/i },
   { val: 4, regex: /(?:т[ўоo]рт|t[yuoó]+[rp]+|to.?rt|tort|typt|topt|typT)/i },
   { val: 3, regex: /(?:уч|y4|uy|uch|yч|yu|y4y)/i },
-  { val: 2, regex: /(?:икки|ики|ukk|ikk|mkk|vkkm|vkk|mkkn|ukkn)/i },
+  { val: 2, regex: /(?:икки|ики|мики|ukk|ikk|mkk|vkkm|vkk|mkkn|ukkn)/i },
   { val: 1, regex: /(?:бир|оир|6up|6mp|bir)/i },
 ];
 
@@ -81,9 +81,8 @@ export class CaptchaSolver {
     if (numTokens.length >= 2) {
       const n1 = numTokens[0].val;
       const n2 = numTokens[1].val;
-      if (op === '+') return String(n1 + n2);
-      if (op === '-') return String(n1 - n2);
-      if (op === '*') return String(n1 * n2);
+      const resVal = op === '+' ? (n1 + n2) : (op === '-' ? Math.abs(n1 - n2) : (n1 * n2));
+      return String(resVal);
     }
 
     // Agar matnda faqat bitta son bo'lsa (masalan: "йигирма саккиз")
