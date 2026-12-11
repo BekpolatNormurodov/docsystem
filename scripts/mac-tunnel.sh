@@ -26,9 +26,12 @@ SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o Ser
 say() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
 die() { echo "✗ $*" >&2; exit 1; }
 
-remote_alive() { # server tomondan: 3130 orqali internetga chiqib bo'ladimi (kim ochgan bo'lsa ham)
-  ssh "${SSH_OPTS[@]}" "$SSH_HOST" "curl -sk -o /dev/null -m 15 -x http://127.0.0.1:$PORT https://billing.sud.uz/" 2>/dev/null
-}
+# Serverda turadigan qorovul. Mac uxlasa yoki tarmoq almashsa TCP jimgina o'ladi va serverdagi eski sessiya
+# portni soatlab ushlab qoladi (qayta ulanish «remote port forwarding failed» beradi). Shuning uchun Mac har
+# 15s da bir qator yuboradi; 60s kelmasa sessiya O'ZINI yopadi ($PPID — shu ulanishning sshd jarayoni).
+REMOTE_GUARD='trap "" HUP; while read -r -t 60 _; do :; done; kill $PPID'
+# Mahalliy proxy o'lsa ham signal to'xtaydi → sessiya yopiladi → launchd hammasini qayta ishga tushiradi.
+heartbeat() { while kill -0 "$proxy_pid" && echo; do sleep 15; done 2>/dev/null; }
 
 run() {
   local node proxy ssh_pid='' proxy_pid='' wait_s=5 started
@@ -37,6 +40,10 @@ run() {
   proxy="$SELF_DIR/proxy.js"; [ -f "$proxy" ] || proxy="$SELF_DIR/../docker/cabinet-proxy/proxy.js"
   trap 'kill $ssh_pid $proxy_pid 2>/dev/null || true' EXIT
   trap 'exit 0' INT TERM
+
+  # launchd fon xizmatiga atigi 256 ta ochiq fayl beradi; har ulanish ssh va node'da bittadan-ikkitadan
+  # oladi — limit to'lgach ssh «Too many open files» bilan qotib qoladi (2026-12-11).
+  ulimit -n 10240 2>/dev/null || ulimit -n 4096 2>/dev/null || say "! ochiq fayl limiti oshmadi: $(ulimit -n)"
 
   # MAC_TUNNEL/UPSTREAM_PROXY muhitdan o'tib qolsa proxy o'ziga o'zi ulanib qolardi — ataylab bo'sh.
   MAC_TUNNEL='' UPSTREAM_PROXY='' ALLOW_ANY=1 BIND=127.0.0.1 PORT="$PORT" "$node" "$proxy" &
@@ -49,21 +56,14 @@ run() {
   while kill -0 "$proxy_pid" 2>/dev/null; do
     say "→ $SSH_HOST ga ulanmoqda…"
     started=$SECONDS
-    ssh -N "${SSH_OPTS[@]}" -o ExitOnForwardFailure=yes -R "127.0.0.1:$PORT:127.0.0.1:$PORT" "$SSH_HOST" &
+    heartbeat | ssh "${SSH_OPTS[@]}" -o ExitOnForwardFailure=yes \
+      -R "127.0.0.1:$PORT:127.0.0.1:$PORT" "$SSH_HOST" "exec bash -c '$REMOTE_GUARD'" &
     ssh_pid=$!
     wait "$ssh_pid" || true
-    if [ $((SECONDS - started)) -gt 60 ]; then
-      wait_s=5
-    elif remote_alive; then
-      say "! serverda $PORT ni boshqa ISHLAB TURGAN tunnel egallagan — kutiladi"
-    else
-      # Mac uxlab/tarmoq almashib uzilganda serverda eski, o'lik ssh sessiyasi portni ushlab qoladi.
-      # Faqat port javob bermaganda va faqat o'zimizning foydalanuvchi sessiyasi yopiladi.
-      ssh "${SSH_OPTS[@]}" "$SSH_HOST" "fuser -k $PORT/tcp" >/dev/null 2>&1 && say "→ serverdagi eski o'lik tunnel yopildi" || true
-    fi
+    [ $((SECONDS - started)) -gt 60 ] && wait_s=5
     say "✗ uzildi — ${wait_s}s dan keyin qayta ulanadi"
     sleep "$wait_s" & wait $! || true
-    wait_s=$((wait_s * 2 > 60 ? 60 : wait_s * 2))
+    wait_s=$((wait_s * 2 > 30 ? 30 : wait_s * 2))
   done
   die "proxy to'xtab qoldi"
 }
@@ -113,10 +113,11 @@ stop() {
 status() {
   local ok=0 u code
   launchctl print "gui/$UID/$LABEL" >/dev/null 2>&1 && echo "✓ Mac'da fon xizmati yoqilgan" || echo "✗ Mac'da fon xizmati yo'q (start)"
-  for u in https://mib.uz/ https://billing.sud.uz/; do
-    code="$(ssh "${SSH_OPTS[@]}" "$SSH_HOST" "curl -sk -o /dev/null -m 20 -w '%{http_code}' -x http://127.0.0.1:$PORT $u" 2>/dev/null || true)"
-    if [ -n "$code" ] && [ "$code" != 000 ]; then echo "✓ server → Mac → $u (HTTP $code)"; else echo "✗ server → Mac → $u — o'tmadi"; ok=1; fi
-  done
+  # Bitta ssh ulanishida hammasi — ketma-ket ko'p ulanishni server sekinlashtiradi.
+  while read -r u code; do
+    if [ "$code" != 000 ]; then echo "✓ server → Mac → $u (HTTP $code)"; else echo "✗ server → Mac → $u — o'tmadi"; ok=1; fi
+  done < <(ssh "${SSH_OPTS[@]}" "$SSH_HOST" "for u in https://mib.uz/ https://billing.sud.uz/; do
+      echo \"\$u \$(curl -sk -o /dev/null -m 20 -w '%{http_code}' -x http://127.0.0.1:$PORT \$u)\"; done" 2>/dev/null </dev/null || echo "$SSH_HOST 000")
   return $ok
 }
 
