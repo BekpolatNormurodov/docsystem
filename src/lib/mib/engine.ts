@@ -129,12 +129,18 @@ export class MibEngine {
   }
 
   async getDebtSearchPage(homeHtml: string): Promise<string> {
-    // MIB bosh sahifasida "Қарздорликни текшириш" silskasi <a> va <h4> teglari bilan o'ralgan
-    const menuLinkMatch = homeHtml.match(/<a[^>]*href="([^"]+)"[^>]*>[\s\S]*?Қарздорликни текшириш/i)
-      || homeHtml.match(/href="([^"]*)"[^>]*>\s*Қарздорликни текшириш/i)
-      || homeHtml.match(/href="(\.\.?\/[^"]+)"[^>]*>\s*Қарздорликni tekshirish/i);
-    const pageUrl = menuLinkMatch ? menuLinkMatch[1]! : 'home';
-    let currentUrl = new URL(pageUrl, `${this.baseUrl}/home`).href;
+    // MIB bosh sahifasida "Қарздорликни текшириш" silskasi va kartasi har xil HTML tuzilishda kelishi mumkin
+    const links = Array.from(homeHtml.matchAll(/<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi));
+    const cardMatch = links.find(m => m[2].includes('Қарздорликни текшириш'));
+    
+    let rawHref = cardMatch ? cardMatch[1] : null;
+    if (!rawHref) {
+      const fallbackMatch = homeHtml.match(/href="([^"]*)"[^>]*>\s*Қарздорликни текшириш/i);
+      rawHref = fallbackMatch ? fallbackMatch[1]! : 'home';
+    }
+    if (rawHref.startsWith('./')) rawHref = rawHref.substring(2);
+
+    let currentUrl = new URL(rawHref, `${this.baseUrl}/home`).href;
     let pageRes = await this.request(currentUrl, { headers: { Referer: `${this.baseUrl}/home` } });
     let pageHtml = await pageRes.text();
 
