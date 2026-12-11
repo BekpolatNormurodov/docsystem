@@ -160,15 +160,15 @@ export class MibEngine {
       const prevUrl = currentUrl;
       currentUrl = new URL(metaRefreshMatch[1]!.trim(), currentUrl).href;
       pageRes = await this.request(currentUrl, { headers: { Referer: prevUrl } });
-      pageHtml = await pageRes.text();
-      while (REDIRECTS.includes(pageRes.status)) {
+      for (let redirectCount = 0; redirectCount < 5; redirectCount++) {
+        if (!REDIRECTS.includes(pageRes.status)) break;
         const loc = pageRes.headers.get('location');
         if (!loc) break;
         const pUrl = currentUrl;
         currentUrl = new URL(loc, currentUrl).href;
         pageRes = await this.request(currentUrl, { headers: { Referer: pUrl } });
-        pageHtml = await pageRes.text();
       }
+      pageHtml = await pageRes.text();
     }
     return pageHtml;
   }
