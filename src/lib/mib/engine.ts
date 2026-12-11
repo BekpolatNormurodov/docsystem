@@ -162,18 +162,18 @@ export class MibEngine {
     const baseMatch = debtPageHtml.match(/Wicket\.Ajax\.baseUrl="([^"]*)";/);
     const baseUrl = baseMatch ? baseMatch[1]! : '';
     
-    // PINFL formasini aniq topish (name="pinfl" bo'lgan form)
-    const pinflFormMatch = debtPageHtml.match(/<form[^>]*>[\s\S]*?name="pinfl"[\s\S]*?<\/form>/i);
-    const tabHtml = pinflFormMatch ? pinflFormMatch[0] : debtPageHtml;
+    // Exact PINFL tab container check (div id="tab_pinfl")
+    const tabPinflBlockMatch = debtPageHtml.match(/<div[^>]*id="tab_pinfl"[\s\S]*?<form[^>]*>[\s\S]*?<\/form>/i);
+    const tabHtml = tabPinflBlockMatch ? tabPinflBlockMatch[0] : debtPageHtml;
     const formId = (tabHtml.match(/<form[^>]*id="([^"]+)"/i) || [])[1] || 'id9';
     const buttonId = (tabHtml.match(/<button[^>]*id="([^"]+)"/i) || [])[1] || 'ida';
 
     let ajaxUrl: string | null = null;
-    const formHandlerMatch = debtPageHtml.match(new RegExp(`Wicket\\.Ajax\\.ajax\\(\\{"u":"([^"]+)".*?"f":"${formId}"`));
-    if (formHandlerMatch) ajaxUrl = formHandlerMatch[1]!;
+    const btnMatch = debtPageHtml.match(new RegExp(`Wicket\\.Ajax\\.ajax\\(\\{"u":"([^"]+)".*?"c":"${buttonId}"`));
+    if (btnMatch) ajaxUrl = btnMatch[1]!;
     else {
-      const btnMatch = debtPageHtml.match(new RegExp(`Wicket\\.Ajax\\.ajax\\(\\{"u":"([^"]+)".*?"c":"${buttonId}"`));
-      if (btnMatch) ajaxUrl = btnMatch[1]!;
+      const formHandlerMatch = debtPageHtml.match(new RegExp(`Wicket\\.Ajax\\.ajax\\(\\{"u":"([^"]+)".*?"f":"${formId}"`));
+      if (formHandlerMatch) ajaxUrl = formHandlerMatch[1]!;
     }
     if (!ajaxUrl) {
       const actionMatch = tabHtml.match(/<form[^>]*action="([^"]*)"/i);
