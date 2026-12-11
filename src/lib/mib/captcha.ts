@@ -20,7 +20,7 @@ const ONES: Ones[] = [
   { val: 4, regex: /(?:т[ўоo]рт|t[yuoó]+[rp]+|to.?rt|tort|typt|topt|typT)/i },
   { val: 3, regex: /(?:уч|y4|uy|uch|yч|yu|y4y)/i },
   { val: 2, regex: /(?:икки|ики|ukk|ikk|mkk|vkkm|vkk|mkkn|ukkn)/i },
-  { val: 1, regex: /(?:бир|6up|6mp|bir)/i },
+  { val: 1, regex: /(?:бир|оир|оир|6up|6mp|bir)/i },
 ];
 
 export class CaptchaSolver {
@@ -63,10 +63,10 @@ export class CaptchaSolver {
   evaluateExpression(text: string): string | null {
     if (!text) return null;
     let clean = text.replace(/[€€]/g, 'e').replace(/£/g, 'e').replace(/@/g, 'a').toLowerCase()
-      .replace(/[|="?~`_\r\n]/g, ' ').trim();
+      .replace(/[|="?~`_\r\n—–-]/g, ' ').trim();
     
     let op = '+';
-    if (clean.includes('-') || clean.includes('минус') || clean.includes('айириш') || clean.includes('ню')) op = '-';
+    if (text.includes('-') || text.includes('—') || text.includes('–') || clean.includes('минус') || clean.includes('айириш') || clean.includes('ню')) op = '-';
     else if (clean.includes('*') || clean.includes('купайтириш')) op = '*';
 
     // Agar '+' yoki '-' belgisi ko'rinmay qolgan bo'lsa (shunchaki ikkita son bo'lsa), ularni ajratamiz
