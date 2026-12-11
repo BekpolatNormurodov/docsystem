@@ -12,7 +12,7 @@ const LANG_PATH = process.env.MIB_TESSDATA_PATH || path.join(process.cwd(), 'tes
 
 interface Ones { val: number; regex: RegExp }
 const ONES: Ones[] = [
-  { val: 9, regex: /(?:т[ўоo]?[қкk]+|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm|tykkm3)/i },
+  { val: 9, regex: /(?:т[ўоo]?[қкk]+|ўшўқ|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm|tykkm3)/i },
   { val: 8, regex: /(?:сак|sakkiz|cak|cakk|cakkm|cakkus|cakkms)/i },
   { val: 7, regex: /(?:[еэ]тти|[еэ]ти|ettu|etti|yetti|ett|eTt|eTT|eTTu|eTTH|eTTm)/i },
   { val: 6, regex: /(?:олти|олты|o[jln1]+i?t[a-z0-9]*|olti|ont[a-z0-9]*|oat[a-z0-9]*|ojit[a-z0-9]*|oitu|ontu|onTn|onTM)/i },
@@ -20,7 +20,7 @@ const ONES: Ones[] = [
   { val: 4, regex: /(?:т[ўоo]рт|t[yuoó]+[rp]+|to.?rt|tort|typt|topt|typT)/i },
   { val: 3, regex: /(?:уч|y4|uy|uch|yч|yu|y4y)/i },
   { val: 2, regex: /(?:икки|ики|ukk|ikk|mkk|vkkm|vkk|mkkn|ukkn)/i },
-  { val: 1, regex: /(?:бир|оир|оир|6up|6mp|bir)/i },
+  { val: 1, regex: /(?:бир|оир|6up|6mp|bir)/i },
 ];
 
 export class CaptchaSolver {
@@ -45,16 +45,15 @@ export class CaptchaSolver {
     if (/^\d+$/.test(token)) return parseInt(token, 10);
     if (/(?:нол|нул|nol|zero)/i.test(token)) return 0;
     if (/(?:ўттиз|оттиз|ottiz|o.?ttiz|ytt)/i.test(token)) return 30;
-    const ONES_PATTERN = '(?:бир|беш|бэш|икки|ики|уч|тўрт|торт|олти|олты|етти|ети|саккиз|сак|тўққиз|тоққиз|toqqiz|sakkiz|yetti|olti|besh|tort|uch|ikki|bir)';
     for (const one of ONES) {
       if (one.regex.test(token)) {
         if (/(?:йигирма|йигир|yigirma|yugurma|yigir|yug)/i.test(token)) return 20 + one.val;
-        if (new RegExp(`(?:ўн|он|on|yn|yh|yн|vh|ўне|ўнеб|ўнеби)`, 'i').test(token)) return 10 + one.val;
+        if (/(?:ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб|ўнеби)/i.test(token)) return 10 + one.val;
         return one.val;
       }
     }
     if (/(?:йигирма|йигир|yigirma|yugurma|yigir|yug)/i.test(token)) return 20;
-    if (/(?:ўн|он|on|yn|yh|yн|vh|ўне|ўнеб)/i.test(token)) return 10;
+    if (/(?:ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб)/i.test(token)) return 10;
     const d = token.match(/\d+/);
     if (d) return parseInt(d[0], 10);
     return null;
