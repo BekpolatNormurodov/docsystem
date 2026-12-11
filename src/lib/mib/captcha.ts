@@ -29,8 +29,13 @@ export class CaptchaSolver {
 
   async init(): Promise<void> {
     if (this.ready && this.worker) return;
-    // Offline: langPath → bundled tessdata dir, gzip:false (uncompressed file), cachePath → writable tmp.
-    this.worker = await createWorker('eng', 1, { langPath: LANG_PATH, gzip: false, cachePath: os.tmpdir() } as never);
+    // Debiandagi uzb_cyrl model bo'lsa shuni, bo'lmasa eng modelini ishlatamiz
+    const langPath = fs.existsSync('/usr/share/tesseract-ocr/5/tessdata/uzb_cyrl.traineddata')
+      ? '/usr/share/tesseract-ocr/5/tessdata'
+      : LANG_PATH;
+    const lang = fs.existsSync('/usr/share/tesseract-ocr/5/tessdata/uzb_cyrl.traineddata') ? 'uzb_cyrl' : 'eng';
+    
+    this.worker = await createWorker(lang, 1, { langPath, gzip: false, cachePath: os.tmpdir() } as never);
     this.ready = true;
   }
 
@@ -40,16 +45,16 @@ export class CaptchaSolver {
     if (/^\d+$/.test(token)) return parseInt(token, 10);
     if (/(?:нол|нул|nol|zero)/i.test(token)) return 0;
     if (/(?:ўттиз|оттиз|ottiz|o.?ttiz|ytt)/i.test(token)) return 30;
-    const ONES_PATTERN = '(?:бир|икки|ики|уч|тўрт|торт|беш|бэш|олти|олты|етти|ети|саккиз|сак|тўққиз|тоққиз|toqqiz|sakkiz|yetti|olti|besh|tort|uch|ikki|bir)';
+    const ONES_PATTERN = '(?:бир|беш|бэш|икки|ики|уч|тўрт|торт|олти|олты|етти|ети|саккиз|сак|тўққиз|тоққиз|toqqiz|sakkiz|yetti|olti|besh|tort|uch|ikki|bir)';
     for (const one of ONES) {
       if (one.regex.test(token)) {
         if (/(?:йигирма|йигир|yigirma|yugurma|yigir|yug)/i.test(token)) return 20 + one.val;
-        if (new RegExp(`(?:ўн|он|on|yn|yh|yн|vh)\\s*${ONES_PATTERN}`, 'i').test(token)) return 10 + one.val;
+        if (new RegExp(`(?:ўн|он|on|yn|yh|yн|vh|ўне|ўнеб|ўнеби)`, 'i').test(token)) return 10 + one.val;
         return one.val;
       }
     }
     if (/(?:йигирма|йигир|yigirma|yugurma|yigir|yug)/i.test(token)) return 20;
-    if (/(?:ўн|он|on|yn|yh|yн|vh)/i.test(token)) return 10;
+    if (/(?:ўн|он|on|yn|yh|yн|vh|ўне|ўнеб)/i.test(token)) return 10;
     const d = token.match(/\d+/);
     if (d) return parseInt(d[0], 10);
     return null;
@@ -98,7 +103,7 @@ export class CaptchaSolver {
     if (!this.worker || !imageBuffer || imageBuffer.length === 0) return null;
     let calculated: string | null = null;
     try {
-      for (const psm of ['8', '7', '3', '11', '6']) {
+      for (const psm of ['7', '8', '6', '13', '11']) {
         await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
         const ret = await this.worker.recognize(imageBuffer);
         const txt = ret.data?.text?.trim() || '';
