@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { installEgress } from '../lib/egress';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { prisma } from '../lib/db';
@@ -48,6 +49,9 @@ const POLL_MS = 2000;
 // none yet); a second concurrent instance is the only way a live job could be wrongly failed, and the
 // Docker service pins container_name so an accidental `--scale worker=2` errors out.
 const STALE_MS = 15 * 60_000;
+
+// MAC_TUNNEL=true bo'lsa barcha tashqi so'rovlar Mac internetidan — sikllar boshlanishidan OLDIN.
+installEgress();
 
 let stopping = false;
 

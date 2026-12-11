@@ -40,6 +40,15 @@ export class MibSmsNotRequested extends Error {
   constructor(public kind: 'captcha' | 'other', public detail: string) { super(`SMS soʻralmadi (${kind === 'captcha' ? 'captcha rad etildi' : detail})`); }
 }
 
+/** Bosh sahifadagi «Қарздорликни текшириш» havolasi. Ilgari menyudagi oddiy matnli <a> edi, 2026-12 dan
+ *  kartochka: <a href><div>…<h4>Қарздорликни текшириш</h4> — shuning uchun <a> ICHIDAGI matn qaraladi. */
+export function debtSearchLink(homeHtml: string): string | null {
+  for (const m of homeHtml.matchAll(/<a\b[^>]*\bhref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi)) {
+    if (/>\s*Қарздорликни текшириш/i.test(`>${m[2]}`)) return decodeEntities(m[1]!);
+  }
+  return null;
+}
+
 export class MibEngine {
   baseUrl: string;
   cookies = new Map<string, string>();
@@ -131,9 +140,7 @@ export class MibEngine {
   }
 
   async getDebtSearchPage(homeHtml: string): Promise<string> {
-    const menuLinkMatch = homeHtml.match(/href="([^"]*)"[^>]*>\s*Қарздорликни текшириш/i)
-      || homeHtml.match(/href="(\.\.?\/[^"]+)"[^>]*>\s*Қарздорликни текшириш/i);
-    const pageUrl = menuLinkMatch ? menuLinkMatch[1]! : 'home';
+    const pageUrl = debtSearchLink(homeHtml) ?? 'home';
     let currentUrl = new URL(pageUrl, `${this.baseUrl}/home`).href;
     let pageRes = await this.request(currentUrl, { headers: { Referer: `${this.baseUrl}/home` } });
     let pageHtml = await pageRes.text();
