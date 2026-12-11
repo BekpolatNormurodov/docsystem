@@ -14,7 +14,7 @@ interface Ones { val: number; regex: RegExp }
 const ONES: Ones[] = [
   { val: 9, regex: /(?:т[ўоo]?[қкk]+|ўшўқ|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm|tykkm3)/i },
   { val: 8, regex: /(?:сак|sakkiz|cak|cakk|cakkm|cakkus|cakkms)/i },
-  { val: 7, regex: /(?:[еэ]тти|[еэ]ти|еттис|гетти|ettu|etti|yetti|ett|eTt|eTT|eTTu|eTTH|eTTm)/i },
+  { val: 7, regex: /(?:[еэaа]тти|[еэaа]ти|аттис|зсатти|еттис|гетти|ettu|etti|yetti|ett|eTt|eTT|eTTu|eTTH|eTTm)/i },
   { val: 6, regex: /(?:олти|олты|бодти|бодт|o[jln1]+i?t[a-z0-9]*|olti|ont[a-z0-9]*|oat[a-z0-9]*|ojit[a-z0-9]*|oitu|ontu|onTn|onTM)/i },
   { val: 5, regex: /(?:беш|бэш|бваш|бваш|6e[lwus]+|be[lwus]+|besh|gew[s]*|6ew|6elu)/i },
   { val: 4, regex: /(?:т[ўоo]рт|t[yuoó]+[rp]+|to.?rt|tort|typt|topt|typT)/i },
