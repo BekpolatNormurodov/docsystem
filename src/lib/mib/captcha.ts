@@ -59,6 +59,13 @@ export class CaptchaSolver {
     if (!text) return null;
     let clean = text.replace(/[€€]/g, 'e').replace(/£/g, 'e').replace(/@/g, 'a').toLowerCase()
       .replace(/[|="?~`_\r\n]/g, ' ').trim();
+    
+    // Agar matnda faqat bitta son bo'lsa (masalan: "йигирма саккиз")
+    const single = this.parseSingleNumber(clean);
+    if (single !== null && !clean.includes('+') && !clean.includes('-') && !clean.includes('*') && !clean.includes('минус') && !clean.includes('айириш') && !clean.includes('купайтириш')) {
+      return String(single);
+    }
+
     let op = '+';
     if (clean.includes('-') || clean.includes('минус') || clean.includes('айириш')) op = '-';
     else if (clean.includes('*') || clean.includes('купайтириш')) op = '*';
@@ -83,7 +90,7 @@ export class CaptchaSolver {
       if (op === '-') return String(num1 - num2);
       if (op === '*') return String(num1 * num2);
     }
-    return null;
+    return single !== null ? String(single) : null;
   }
 
   async solve(imageBuffer: Buffer): Promise<string | null> {
