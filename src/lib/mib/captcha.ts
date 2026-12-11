@@ -108,7 +108,7 @@ export class CaptchaSolver {
       const resVal = op === '+' ? (num1 + num2) : (op === '-' ? Math.abs(num1 - num2) : (num1 * num2));
       return String(resVal);
     }
-    return isValidMathResult(single) ? String(single) : null;
+    return isValidMathResult(single !== null ? String(single) : null) ? String(single) : null;
   }
 
   async solve(imageBuffer: Buffer): Promise<string | null> {
