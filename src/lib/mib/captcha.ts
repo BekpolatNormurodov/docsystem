@@ -14,13 +14,13 @@ const LANG_PATH = process.env.MIB_TESSDATA_PATH || path.join(process.cwd(), 'tes
 interface Ones { val: number; regex: RegExp }
 const ONES: Ones[] = [
   { val: 9, regex: /(?:т[ўоo]?[қкk]+|ўшўқ|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm|tykkm3)/i },
-  { val: 8, regex: /(?:сак|sakkiz|cak|cakk|cakkm|cakkus|cakkms)/i },
+  { val: 8, regex: /(?:сак|саккиз|sakkiz|cak|cakk|cakkm|cakkus|cakkms)/i },
   { val: 7, regex: /(?:[еэaа]тти|[еэaа]ти|аттис|зсатти|еттис|гетти|ettu|etti|yetti|ett|eTt|eTT|eTTu|eTTH|eTTm)/i },
   { val: 6, regex: /(?:олти|олты|бодти|бодт|o[jln1]+i?t[a-z0-9]*|olti|ont[a-z0-9]*|oat[a-z0-9]*|ojit[a-z0-9]*|oitu|ontu|onTn|onTM)/i },
-  { val: 5, regex: /(?:беш|бэш|бваш|бваш|6e[lwus]+|be[lwus]+|besh|gew[s]*|6ew|6elu)/i },
+  { val: 5, regex: /(?:беш|бэш|бваш|6e[lwus]+|be[lwus]+|besh|gew[s]*|6ew|6elu)/i },
   { val: 4, regex: /(?:т[ўоo]рт|тур|тўр|t[yuoó]+[rp]+|to.?rt|tort|typt|topt|typT)/i },
   { val: 3, regex: /(?:уч|y4|uy|uch|yч|yu|y4y)/i },
-  { val: 2, regex: /(?:икки|ики|мики|ukk|ikk|mkk|vkkm|vkk|mkkn|ukkn)/i },
+  { val: 2, regex: /(?:икки|ики|мики|кабай|ukk|ikk|mkk|vkkm|vkk|mkkn|ukkn)/i },
   { val: 1, regex: /(?:бир|оир|6up|6mp|bir)/i },
 ];
 
@@ -48,12 +48,12 @@ export class CaptchaSolver {
     if (/(?:ўттиз|оттиз|ottiz|o.?ttiz|ytt)/i.test(token)) return 30;
     for (const one of ONES) {
       if (one.regex.test(token)) {
-        if (/(?:йигирма|йигир|йиғир|йирирма|йирир|иирма|иирм|yigirma|yugurma|yigir|yug)/i.test(token)) return 20 + one.val;
+        if (/(?:йигирма|йигир|йиғир|йирирма|йирир|иирма|иирм|кабай|yigirma|yugurma|yigir|yug)/i.test(token)) return 20 + one.val;
         if (/(?:ўн|он|ун|унге|ўнге|on|yn|yh|yн|vh|ўне|ўнеб|ўнеби)/i.test(token)) return 10 + one.val;
         return one.val;
       }
     }
-    if (/(?:йигирма|йигир|йиғир|йирирма|йирир|иирма|иирм|yigirma|yugurma|yigir|yug)/i.test(token)) return 20;
+    if (/(?:йигирма|йигир|йиғир|йирирма|йирир|иирма|иирм|кабай|yigirma|yugurma|yigir|yug)/i.test(token)) return 20;
     if (/(?:ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб)/i.test(token)) return 10;
     const d = token.match(/\d+/);
     if (d) return parseInt(d[0], 10);
