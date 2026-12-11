@@ -129,8 +129,10 @@ export class MibEngine {
   }
 
   async getDebtSearchPage(homeHtml: string): Promise<string> {
-    const menuLinkMatch = homeHtml.match(/href="([^"]*)"[^>]*>\s*Қарздорликни текшириш/i)
-      || homeHtml.match(/href="(\.\.?\/[^"]+)"[^>]*>\s*Қарздорликни текшириш/i);
+    // MIB bosh sahifasida "Қарздорликни текшириш" silskasi <a> va <h4> teglari bilan o'ralgan
+    const menuLinkMatch = homeHtml.match(/<a[^>]*href="([^"]+)"[^>]*>[\s\S]*?Қарздорликни текшириш/i)
+      || homeHtml.match(/href="([^"]*)"[^>]*>\s*Қарздорликни текшириш/i)
+      || homeHtml.match(/href="(\.\.?\/[^"]+)"[^>]*>\s*Қарздорликni tekshirish/i);
     const pageUrl = menuLinkMatch ? menuLinkMatch[1]! : 'home';
     let currentUrl = new URL(pageUrl, `${this.baseUrl}/home`).href;
     let pageRes = await this.request(currentUrl, { headers: { Referer: `${this.baseUrl}/home` } });
