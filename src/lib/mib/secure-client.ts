@@ -106,8 +106,15 @@ export class MibSecureClient {
           })
         });
 
-        const resData = await reqRes.json() as { iv: string; ct: string; error?: string };
+        const resData = await reqRes.json() as { iv: string; ct: string; error?: string; retryAfter?: number };
         if (resData.error) {
+          if (resData.error === 'sc_rate_limited') {
+            const waitSec = Math.max(10, resData.retryAfter || 15);
+            console.log(`[MibSecureClient] Rate limited! ${waitSec} soniya kutilmoqda...`);
+            await new Promise(r => setTimeout(r, waitSec * 1000));
+            await this.handshake();
+            continue;
+          }
           if (attempt === 1 && (resData.error === 'sc_rekey' || resData.error === 'sc_replay')) {
             await this.handshake();
             continue;
