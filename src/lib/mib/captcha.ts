@@ -205,7 +205,7 @@ export class CaptchaSolver {
     if (!token) return null;
     token = token.trim();
     if (/^\d+$/.test(token)) return parseInt(token, 10);
-    if (/(?:нол|нул|nol|zero|пол|нопь)/i.test(token)) return 0;
+    if (/(?:^|\b)(?:нол|нул|nol|zero|нопь)(?:$|\b)/i.test(token)) return 0;
     if (/(?:юз|йуз|yuz)/i.test(token)) return 100;
     if (/(?:тўқсон|токсон|туқсон|toqson|tokson|toqsan)/i.test(token)) return 90;
     if (/(?:саксон|саксан|sakson|saksan)/i.test(token)) return 80;
@@ -309,7 +309,7 @@ export class CaptchaSolver {
       }
     }
 
-    const isValidMathResult = (v: number) => !isNaN(v) && v >= 0 && v <= 100;
+    const isValidMathResult = (v: number) => !isNaN(v) && v >= 1 && v <= 99;
 
     if (parsedNumbers.length >= 2) {
       const n1 = parsedNumbers[0]!;
