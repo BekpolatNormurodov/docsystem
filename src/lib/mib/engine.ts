@@ -2,6 +2,8 @@
 // endpoints. Faithful port of tests/src/mib_engine.js (debug disk writes removed, TS types added).
 // Flow: initSession → getDebtSearchPage → searchDebtsByPinfl (captcha) → [per case] prepareAndRequestSms
 // (captcha) → submitSmsCode (OTP) → fetchExecutionDetails (Step 19).
+import fs from 'node:fs';
+import path from 'node:path';
 import { CaptchaSolver } from './captcha';
 import { MibSecureClient } from './secure-client';
 import { decodeEntities, isPersonName } from './breakdown';
