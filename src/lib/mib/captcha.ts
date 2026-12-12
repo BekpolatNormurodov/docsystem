@@ -35,7 +35,7 @@ function paethPredictor(a: number, b: number, c: number): number {
   return c;
 }
 
-export function preprocessMibCaptchaToBmp(buf: Buffer): Buffer {
+export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 180): Buffer {
   if (!buf || buf.length < 54 || buf[0] !== 0x89 || buf[1] !== 0x50) return buf;
   try {
     const width = buf.readUInt32BE(16);
@@ -109,7 +109,7 @@ export function preprocessMibCaptchaToBmp(buf: Buffer): Buffer {
         const b = rawPixels[idx + 2];
         const lum = 0.299 * r + 0.587 * g + 0.114 * b;
 
-        const isText = lum < 180;
+        const isText = lum < threshold;
         const v = isText ? 0 : 255;
 
         for (let sy = 0; sy < scale; sy++) {
@@ -276,13 +276,27 @@ export class CaptchaSolver {
         if (ans !== null) { calculated = ans; break; }
       }
 
-      // Pass 2: Preprocessed Binarized 2x BMP image buffer
+      // Pass 2: Preprocessed Binarized 2x BMP image buffer (Threshold 180)
       if (calculated === null) {
-        const bmpBuffer = preprocessMibCaptchaToBmp(imageBuffer);
+        const bmpBuffer = preprocessMibCaptchaToBmp(imageBuffer, 180);
         if (bmpBuffer && bmpBuffer !== imageBuffer) {
           for (const psm of ['7', '8', '6', '13', '11']) {
             await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
             const ret = await this.worker.recognize(bmpBuffer);
+            const txt = ret.data?.text?.trim() || '';
+            const ans = this.evaluateExpression(txt);
+            if (ans !== null) { calculated = ans; break; }
+          }
+        }
+      }
+
+      // Pass 3: Preprocessed Binarized 2x BMP image buffer (Alternative Threshold 150)
+      if (calculated === null) {
+        const bmpBuffer150 = preprocessMibCaptchaToBmp(imageBuffer, 150);
+        if (bmpBuffer150 && bmpBuffer150 !== imageBuffer) {
+          for (const psm of ['7', '8', '6', '13', '11']) {
+            await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
+            const ret = await this.worker.recognize(bmpBuffer150);
             const txt = ret.data?.text?.trim() || '';
             const ans = this.evaluateExpression(txt);
             if (ans !== null) { calculated = ans; break; }
