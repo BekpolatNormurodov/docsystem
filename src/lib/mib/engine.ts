@@ -370,12 +370,14 @@ export class MibEngine {
       await sleep(Math.floor(Math.random() * 1600) + 1200);
 
       const postBody = new URLSearchParams({ [`${formId}_hf_0`]: '', pinfl: pinfl.trim(), secure_code: String(secureCode).trim(), submit_button: '1' }).toString();
+      this.log(`[req] POST ${cleanAjaxUrl} (pinfl=${pinfl}, code=${secureCode})`);
       const postRes = await this.request(cleanAjaxUrl, {
         method: 'POST',
         headers: { 'wicket-ajax': 'true', 'wicket-ajax-baseurl': baseUrl, 'x-requested-with': 'XMLHttpRequest', Referer: `${this.baseUrl}/${baseUrl}` },
         body: postBody,
       });
       const ajaxXml = await postRes.text();
+      this.log(`[res] POST response status: ${postRes.status}, length: ${ajaxXml.length}, containsRedirect: ${ajaxXml.includes('<redirect>')}`);
       if (ajaxXml.includes('<!DOCTYPE') || ajaxXml.includes('<html') || ajaxXml.includes('Access Denied')) {
         this.log(`⚠️ MIB WAF Rate-Limit HTML qaytardi! Proksi (${formatProxyForLog(this.proxyUrl)}) almashtirilmoqda...`);
         if (this.proxyUrl) proxyManager.reportFailure(this.proxyUrl);
