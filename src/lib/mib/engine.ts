@@ -401,11 +401,24 @@ export class MibEngine {
       const newImgMatch = ajaxXml.match(/src="([^"]*antiCache=[^"]*)"/i) || ajaxXml.match(/<img[^>]*src="([^"]+)"/i);
       if (newImgMatch) currentCaptchaImg = new URL(newImgMatch[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
 
-      // Har bir xato captcha urinishidan so'ng Wicket AJAX listener URL'ini yangilaymiz (buttonId / formId ga mosini topamiz)
+      // Har bir xato captcha urinishidan so'ng Wicket AJAX listener URL'ini va page version base-url'ini yangilaymiz
+      const newBaseMatch = ajaxXml.match(/Wicket\.Ajax\.baseUrl="([^"]*)";/);
+      if (newBaseMatch && newBaseMatch[1]) {
+        baseUrl = newBaseMatch[1]!;
+      }
       const newXmlMatches = Array.from(ajaxXml.matchAll(/Wicket\.Ajax\.ajax\(\{"u":"([^"]+)".*?"c":"([^"]+)"/g));
       const newBtnMatch = newXmlMatches.find(m => m[2] === buttonId) || newXmlMatches.find(m => m[2] === formId);
       if (newBtnMatch && newBtnMatch[1]) {
         cleanAjaxUrl = new URL(newBtnMatch[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
+      } else if (newXmlMatches.length > 0 && newXmlMatches[0]?.[1] && ajaxUrl) {
+        const sampleUrl = newXmlMatches[0][1]!;
+        const lastSlashIndex = sampleUrl.lastIndexOf('/');
+        const secondLastSlashIndex = sampleUrl.lastIndexOf('/', lastSlashIndex - 1);
+        if (secondLastSlashIndex !== -1) {
+          const newPrefix = sampleUrl.substring(0, secondLastSlashIndex);
+          const oldLastParts = ajaxUrl.substring(ajaxUrl.lastIndexOf('/', ajaxUrl.lastIndexOf('/') - 1));
+          cleanAjaxUrl = new URL(`${newPrefix}${oldLastParts}`, `${this.baseUrl}/${baseUrl}`).href;
+        }
       }
       await sleep(1000);
     }
