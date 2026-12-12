@@ -135,7 +135,40 @@ export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 175, scale = 
       }
     }
 
-    // 4. 3x Kattalashtirish (Enlarged 3x BMP Stream)
+    // 3.5. Gorizontal to'lqinli chiziqlarni (Wavy Lines Filter) olib tashlash
+    const vHeight = new Uint8Array(width * height);
+    for (let x = 0; x < width; x++) {
+      let runStart = -1;
+      for (let y = 0; y <= height; y++) {
+        const dark = y < height && cleanBinary[y * width + x] === 1;
+        if (dark && runStart === -1) runStart = y;
+        else if (!dark && runStart !== -1) {
+          const h = y - runStart;
+          for (let ry = runStart; ry < y; ry++) vHeight[ry * width + x] = h;
+          runStart = -1;
+        }
+      }
+    }
+
+    const finalBinary = new Uint8Array(width * height);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = y * width + x;
+        if (cleanBinary[idx] === 1) {
+          if (vHeight[idx] <= 2) {
+            let hNeighbors = 0;
+            for (let dx = -4; dx <= 4; dx++) {
+              const nx = x + dx;
+              if (nx >= 0 && nx < width && cleanBinary[y * width + nx] === 1) hNeighbors++;
+            }
+            if (hNeighbors >= 5) continue;
+          }
+          finalBinary[idx] = 1;
+        }
+      }
+    }
+
+    // 4. Kattalashtirish (Enlarged BMP Stream)
     const outW = width * scale;
     const outH = height * scale;
     const rowSize = Math.floor((outW * 3 + 3) / 4) * 4;
@@ -155,7 +188,7 @@ export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 175, scale = 
 
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
-        const isText = cleanBinary[y * width + x] === 1;
+        const isText = finalBinary[y * width + x] === 1;
         const v = isText ? 0 : 255;
 
         for (let sy = 0; sy < scale; sy++) {
