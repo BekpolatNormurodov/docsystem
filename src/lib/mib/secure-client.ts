@@ -111,9 +111,9 @@ export class MibSecureClient {
         if (resData.error) {
           if (resData.error === 'sc_rate_limited') {
             const waitSec = Math.max(10, resData.retryAfter || 15);
-            const msg = `[mib] ⏸ MIB serveri Rate Limit berdi! ${waitSec} soniya (${Math.ceil(waitSec / 60)} daqiqa) avto-kutish...`;
-            console.log(msg);
-            try { pushMibLog(msg); } catch { /* ignore */ }
+            const msg = `⏸ MIB serveri Rate Limit berdi! ${waitSec} soniya (${Math.ceil(waitSec / 60)} daqiqa) avto-kutish...`;
+            console.log(`[mib] ${msg}`);
+            try { (this.engine as any).log?.(msg); } catch { /* ignore */ }
             await new Promise(r => setTimeout(r, waitSec * 1000));
             await this.handshake();
             continue;

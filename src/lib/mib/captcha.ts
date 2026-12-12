@@ -14,15 +14,15 @@ const LANG_PATH = process.env.MIB_TESSDATA_PATH || path.join(process.cwd(), 'tes
 
 interface Ones { val: number; regex: RegExp }
 const ONES: Ones[] = [
-  { val: 9, regex: /(?:т[ўоo]?[қкk]+|ўшўқ|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm|tykkm3)/i },
-  { val: 8, regex: /(?:сак|саккиз|sakkiz|cak|cakk|cakkm|cakkus|cakkms)/i },
+  { val: 9, regex: /(?:т[ўоo]?[қкk]+|ўшўқ|тоққиз|тоққ|туққиз|туққ|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm|tykkm3)/i },
+  { val: 8, regex: /(?:сак|саккиз|сакк|сакиз|sakkiz|cak|cakk|cakkm|cakkus|cakkms)/i },
   { val: 7, regex: /(?:[еэaа]тти|[еэaа]ти|аттис|зсатти|еттис|гетти|ettu|etti|yetti|ett|eTt|eTT|eTTu|eTTH|eTTm)/i },
-  { val: 6, regex: /(?:олти|олты|бодти|бодт|o[jln1]+i?t[a-z0-9]*|olti|ont[a-z0-9]*|oat[a-z0-9]*|ojit[a-z0-9]*|oitu|ontu|onTn|onTM)/i },
-  { val: 5, regex: /(?:беш|бэш|бваш|бенги|бенг|6e[lwus]+|be[lwus]+|besh|gew[s]*|6ew|6elu)/i },
-  { val: 4, regex: /(?:т[ўоo]рт|тур|тўр|t[yuoó]+[rp]+|to.?rt|tort|typt|topt|typT)/i },
-  { val: 3, regex: /(?:уч|уч|y4|uy|uch|yч|yu|y4y)/i },
-  { val: 2, regex: /(?:икки|ики|мики|инник|инникс|ўрикки|ўрик|урик|урикки|кабай|ukk|ikk|mkk|vkkm|vkk|mkkn|ukkn)/i },
-  { val: 1, regex: /(?:бир|оир|вир|вup|6up|6mp|bir)/i },
+  { val: 6, regex: /(?:олти|олты|олтu|бодти|бодт|o[jln1]+i?t[a-z0-9]*|olti|ont[a-z0-9]*|oat[a-z0-9]*|ojit[a-z0-9]*|oitu|ontu|onTn|onTM)/i },
+  { val: 5, regex: /(?:беш|бэш|бваш|бенги|бенг|бeш|6e[lwus]+|be[lwus]+|besh|gew[s]*|6ew|6elu)/i },
+  { val: 4, regex: /(?:т[ўоo]рт|тур|тўр|тypт|турт|торт|t[yuoó]+[rp]+|to.?rt|tort|typt|topt|typT)/i },
+  { val: 3, regex: /(?:уч|уч|y4|uy|uch|yч|yu|y4y|учч|у4)/i },
+  { val: 2, regex: /(?:икки|ики|мики|инник|инникс|ўрикки|ўрик|урик|урикки|вкки|иккu|кабай|ukk|ikk|mkk|vkkm|vkk|mkkn|ukkn)/i },
+  { val: 1, regex: /(?:бир|оир|вир|вup|бuр|бирт|6up|6mp|bir)/i },
 ];
 
 function paethPredictor(a: number, b: number, c: number): number {
