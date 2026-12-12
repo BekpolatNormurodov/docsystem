@@ -13,16 +13,19 @@ import { createWorker, type Worker } from 'tesseract.js';
 const LANG_PATH = process.env.MIB_TESSDATA_PATH || path.join(process.cwd(), 'tessdata');
 
 interface Ones { val: number; regex: RegExp }
+const B_START = '(?:^|\\s|[^а-яА-Яўқғҳa-zA-Z0-9])';
+const B_END = '(?:$|\\s|[^а-яА-Яўқғҳa-zA-Z0-9])';
+
 const ONES: Ones[] = [
-  { val: 9, regex: /(?:^|\b)(?:т[ўоo]?[қкk]{2,}[инu]?з?|ўшўқ|тоққ[инu]з|тоққ|туққ[инu]з|туққ|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm)(?:$|\b)/i },
-  { val: 8, regex: /(?:^|\b|\s)(?:[сc]акк[инu]з|акк[инu]з|акк[инu]|[сc]акк|[сc]ак[инu]з|sakkiz|cakkiz|cakk|cakkm)(?:$|\b|\s)/i },
-  { val: 7, regex: /(?:^|\b|\s)(?:[еэaа]тт[инu]|[еэaа]т[инu]|аттис|зсатти|еттис|гетти|ettu|etti|yetti|ett|eTt|eTT|реленетти|релен|еленетти)(?:$|\b|\s)/i },
-  { val: 6, regex: /(?:^|\b)(?:олт[инu]|олты|бодти|бодт|olti|ontu|onTn)(?:$|\b)/i },
-  { val: 5, regex: /(?:^|\b|\s)(?:беш|бэш|бeш|в5|бваш|бенги|бенг|6esh|besh|6ew)(?:$|\b|\s)/i },
-  { val: 4, regex: /(?:^|\b)(?:т[ўоoy]рт|тўрт|турт|торт|to.?rt|tort|typt|topt)(?:$|\b)/i },
-  { val: 3, regex: /(?:^|\b)(?:уч|y4|uy|uch|yч|yu|учч|у4)(?:$|\b)/i },
-  { val: 2, regex: /(?:^|\b)(?:[инu]кк[инu]|[инu]к[инu]|мики|[инu]нн[инu]к|[инu]нн[инu]кс|ўрикки|урикки|вкки|[инu]ккu|ukk|ikk|mkk)(?:$|\b)/i },
-  { val: 1, regex: /(?:^|\b)(?:б[инu]р|оир|вир|вup|бuр|бирт|6up|6mp|bir)(?:$|\b)/i },
+  { val: 9, regex: new RegExp(`${B_START}(?:т[ўоo]?[қкk]{2,}[инuй]?з?|ўшўқ|тоққ[инuй]з|тоққ|туққ[инuй]з|туққ|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm)${B_END}`, 'i') },
+  { val: 8, regex: new RegExp(`${B_START}(?:[сc]акк[инuй]з|акк[инuй]з|акк[инuй]|[сc]акк|[сc]ак[инuй]з|sakkiz|cakkiz|cakk|cakkm)${B_END}`, 'i') },
+  { val: 7, regex: new RegExp(`${B_START}(?:[еэaа]тт[инuй]|[еэaа]т[инuй]|аттис|зсатти|еттис|гетти|ettu|etti|yetti|ett|eTt|eTT|реленетти|релен|еленетти)${B_END}`, 'i') },
+  { val: 6, regex: new RegExp(`${B_START}(?:олт[инuй]|олты|бодти|бодт|olti|ontu|onTn)${B_END}`, 'i') },
+  { val: 5, regex: new RegExp(`${B_START}(?:беш|бэш|бeш|в5|бваш|бенги|бенг|6esh|besh|6ew)${B_END}`, 'i') },
+  { val: 4, regex: new RegExp(`${B_START}(?:т[ўоoy]рт|тўрт|турт|торт|вўр|вўрт|нвўр|нвўри|to.?rt|tort|typt|topt)${B_END}`, 'i') },
+  { val: 3, regex: new RegExp(`${B_START}(?:уч|y4|uy|uch|yч|yu|учч|у4)${B_END}`, 'i') },
+  { val: 2, regex: new RegExp(`${B_START}(?:[инuй]кк[инuй]|[инuй]к[инuй]|мики|[инuй]нн[инuй]к|[инuй]нн[инuй]кс|ўрикки|урикки|вкки|[инuй]ккu|ukk|ikk|mkk)${B_END}`, 'i') },
+  { val: 1, regex: new RegExp(`${B_START}(?:б[инuй]р|оир|вир|вup|бuр|бирт|6up|6mp|bir)${B_END}`, 'i') },
 ];
 
 function paethPredictor(a: number, b: number, c: number): number {
@@ -223,7 +226,7 @@ export class CaptchaSolver {
         if (/(?:елл[инu]к|элл[инu]к|эл[инu]к|ел[инu]к|ellik)/i.test(token)) return 50 + one.val;
         if (/(?:қирқ|к[инu]рқ|кырк|qirq|kirk)/i.test(token)) return 40 + one.val;
         if (/(?:ўтт[инu]з|отт[инu]з|утт[инu]з|ottiz)/i.test(token)) return 30 + one.val;
-        if (/(?:й[инu]г[инu]рма|й[инu]г[инu]р|й[инu]ғир|й[инu]р[инu]рма|й[инu]р[инu]р|[инu][инu]рма|[инu][инu]рм|кабай|yigirma|yugurma|yigir|yug)/i.test(token)) return 20 + one.val;
+        if (/(?:й[инuй]г[инuй]рма|р[инuй]г[инuй]рма|[инuй]нг[инuй]рма|й[инuй]г[инuй]р|р[инuй]г[инuй]р|й[инuй]ғир|й[инuй]р[инuй]рма|р[инuй]р[инuй]рма|[инuй][инuй]рма|yigirma|yugurma)/i.test(token)) return 20 + one.val;
         if (/(?:ўн|он|ун|унге|ўнге|on|yn|yh|yн|vh|ўне|ўнеб|ўнеби)/i.test(token)) return 10 + one.val;
         return one.val;
       }
@@ -235,7 +238,7 @@ export class CaptchaSolver {
     if (/(?:елл[инu]к|элл[инu]к|эл[инu]к|ел[инu]к|ellik)/i.test(token)) return 50;
     if (/(?:қирқ|к[инu]рқ|кырк|qirq|kirk)/i.test(token)) return 40;
     if (/(?:ўтт[инu]з|отт[инu]з|утт[инu]з|ottiz)/i.test(token)) return 30;
-    if (/(?:й[инu]г[инu]рма|й[инu]г[инu]р|й[инu]ғир|й[инu]р[инu]рма|й[инu]р[инu]р|[инu][инu]рма|[инu][инu]рм|кабай|yigirma|yugurma|yigir|yug)/i.test(token)) return 20;
+    if (/(?:й[инuй]г[инuй]рма|р[инuй]г[инuй]рма|[инuй]нг[инuй]рма|й[инuй]г[инuй]р|р[инuй]г[инuй]р|й[инuй]ғир|й[инuй]р[инuй]рма|р[инuй]р[инuй]рма|[инuй][инuй]рма|yigirma|yugurma)/i.test(token)) return 20;
     if (/(?:ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб)/i.test(token)) return 10;
     return null;
   }
@@ -277,7 +280,7 @@ export class CaptchaSolver {
         continue;
       }
 
-      const isTens = /(?:^|\b)(?:ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб|й[инu]г[инu]рма|й[инu]г[инu]р|й[инu]ғир|й[инu]р[инu]рма|[инu][инu]рма|yigirma|yugurma|ўтт[инu]з|отт[инu]з|утт[инu]з|ottiz|қирқ|к[инu]рқ|кырк|qirq|kirk|елл[инu]к|элл[инu]к|эл[инu]к|ел[инu]к|ellik|олтм[инu]ш|олтмыш|алтм[инu]ш|oltmish|етм[инu]ш|етмыш|этм[инu]ш|yetmish|саксон|саксан|sakson|тўқсон|токсон|туқсон|toqson)(?:$|\b)/i.test(token);
+      const isTens = new RegExp(`${B_START}(?:ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб|эрn|эрн|й[инuй]г[инuй]рма|р[инuй]г[инuй]рма|[инuй]нг[инuй]рма|й[инuй]г[инuй]р|р[инuй]г[инuй]р|й[инuй]ғир|й[инuй]р[инuй]рма|[инuй][инuй]рма|yigirma|yugurma|ўтт[инuй]з|отт[инuй]з|утт[инuй]з|ottiz|қирқ|к[инuй]рқ|кырк|qirq|kirk|елл[инuй]к|элл[инuй]к|эл[инuй]к|ел[инuй]к|ellik|олтм[инuй]ш|олтмыш|алтм[инuй]ш|oltmish|етм[инuй]ш|етмыш|этм[инuй]ш|yetmish|саксон|саксан|sakson|тўқсон|токсон|туқсон|toqson)${B_END}`, 'i').test(token);
       const tensVal = getTensValue(token);
 
       if (isTens) {
