@@ -177,6 +177,7 @@ export const MANUAL_HOLAT = 'Qoʻlda';
 export async function startMibRun(reportId: number): Promise<{ jobId: number; pending: number } | null> {
   if (ACTIVE.has(reportId)) return null;
   await prisma.mibClient.updateMany({ where: { reportId, status: 'RUNNING' }, data: { status: 'PENDING' } });
+  await prisma.mibClient.updateMany({ where: { reportId, status: 'PENDING', attempts: { gte: 3 } }, data: { attempts: 0 } });
   const pending = await prisma.mibClient.count({ where: { reportId, status: 'PENDING' } });
   if (pending === 0) return null;
   const job = await prisma.job.create({ data: { type: 'MIB_RUN', status: 'PENDING', total: pending, params: { reportId } } });
@@ -228,6 +229,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
 
   await prisma.job.update({ where: { id: jobId }, data: { status: 'RUNNING' } }).catch(() => {});
   await prisma.mibClient.updateMany({ where: { reportId, status: 'RUNNING' }, data: { status: 'PENDING' } });
+  await prisma.mibClient.updateMany({ where: { reportId, status: 'PENDING', attempts: { gte: 3 } }, data: { attempts: 0 } });
 
   const cfg = await getMibConfig();
   const smsTimeoutMs = (cfg.smsTimeoutSec || 120) * 1000; // Sozlamalardan — deploy'siz o'zgartiriladi
