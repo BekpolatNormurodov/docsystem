@@ -19,28 +19,7 @@ export class WebshareProxyProvider implements ProxyProvider {
   public loadProxies(): ProxyEndpoint[] {
     const rawList: string[] = [];
 
-    // 1. Try reading CSV
-    const altCsvPath = path.join(process.cwd(), 'data', 'webshare-endpoints.csv');
-    const sourceCsv = fs.existsSync(this.csvPath) ? this.csvPath : (fs.existsSync(altCsvPath) ? altCsvPath : null);
-
-    if (sourceCsv) {
-      try {
-        const content = fs.readFileSync(sourceCsv, 'utf-8');
-        for (const line of content.split(/\r?\n/)) {
-          const trimmed = line.trim();
-          if (!trimmed || trimmed.toLowerCase().startsWith('endpoint')) continue;
-          let proxyUrl = trimmed;
-          if (!proxyUrl.startsWith('http://') && !proxyUrl.startsWith('https://')) {
-            proxyUrl = `http://${proxyUrl}`;
-          }
-          rawList.push(proxyUrl);
-        }
-      } catch (e: any) {
-        console.warn(`[WebshareProxyProvider] Error reading CSV: ${e.message}`);
-      }
-    }
-
-    // 2. Try reading JSON
+    // 1. Try reading JSON first (fastest and available in Git / Docker container)
     if (fs.existsSync(this.jsonPath)) {
       try {
         const jsonContent = fs.readFileSync(this.jsonPath, 'utf-8');
@@ -55,6 +34,29 @@ export class WebshareProxyProvider implements ProxyProvider {
         }
       } catch (e: any) {
         console.warn(`[WebshareProxyProvider] Error reading JSON: ${e.message}`);
+      }
+    }
+
+    // 2. Try reading CSV if available
+    const altCsvPath = path.join(process.cwd(), 'data', 'webshare-endpoints.csv');
+    const sourceCsv = fs.existsSync(this.csvPath) ? this.csvPath : (fs.existsSync(altCsvPath) ? altCsvPath : null);
+
+    if (sourceCsv) {
+      try {
+        const content = fs.readFileSync(sourceCsv, 'utf-8');
+        for (const line of content.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed || trimmed.toLowerCase().startsWith('endpoint')) continue;
+          let proxyUrl = trimmed;
+          if (!proxyUrl.startsWith('http://') && !proxyUrl.startsWith('https://')) {
+            proxyUrl = `http://${proxyUrl}`;
+          }
+          if (!rawList.includes(proxyUrl)) {
+            rawList.push(proxyUrl);
+          }
+        }
+      } catch (e: any) {
+        console.warn(`[WebshareProxyProvider] Error reading CSV: ${e.message}`);
       }
     }
 
