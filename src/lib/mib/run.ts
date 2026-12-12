@@ -780,7 +780,16 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     } catch (e) {
       const msg = (e as Error).message || String(e);
       log(`${client.pinfl} ✗ ${msg.slice(0, 160)}`);
-      await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'FAILED', error: msg, checkedAt: new Date() } });
+      // Texnik xatolik (masalan MIB WAF yoki proxy xatosi) bo'lsa mijoz FAILED qilinmaydi, qayta urinish uchun PENDING qilinadi
+      const isTransient = /WAF|proxy|timeout|socket|network|ECONNRESET|ETIMEDOUT|502|503/i.test(msg);
+      await prisma.mibClient.update({
+        where: { id: client.id },
+        data: {
+          status: isTransient ? 'PENDING' : 'FAILED',
+          error: msg.slice(0, 180),
+          checkedAt: new Date()
+        }
+      });
       // Sessiyani ALMASHTIRISHDAN OLDIN «uchishдаги» ishларни tugatamiz: ularning verify-formasi ESKI
       // sessiya (JSESSIONID)ga bog'liq — yangi sessiya cookie bilan yuborilsa mib.uz uni tanimaydi va
       // SMS'i kelgan bo'lsa ham «kelmadi» bo'lib buziladi (2026-09-17 audit). Eski sessiyada tugatib olamiz.
