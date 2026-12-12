@@ -325,16 +325,14 @@ export class CaptchaSolver {
     const isValidMathResult = (v: number) => !isNaN(v) && v >= 0 && v <= 100;
 
     if (parsedNumbers.length >= 2) {
-      const n1 = parsedNumbers[0];
-      const n2 = parsedNumbers[1];
+      const n1 = parsedNumbers[0]!;
+      const n2 = parsedNumbers[1]!;
       const resVal = op === '+' ? (n1 + n2) : (op === '-' ? Math.abs(n1 - n2) : (n1 * n2));
       if (isValidMathResult(resVal)) return String(resVal);
     }
 
-    if (parsedNumbers.length === 1 && isValidMathResult(parsedNumbers[0])) {
-      return String(parsedNumbers[0]);
-    }
-
+    // MIB captchalari har doim 2 ta sonli matematik amal (masalan: "ўн беш айириш етти") bo'ladi.
+    // Shovqindan tasodifiy 1 ta son o'qib olib noto'g'ri taxmin yuborilmasligi uchun kamida 2 ta son topilishi shart.
     return null;
   }
 
