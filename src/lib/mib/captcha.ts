@@ -17,11 +17,11 @@ const ONES: Ones[] = [
   { val: 8, regex: /(?:сак|саккиз|sakkiz|cak|cakk|cakkm|cakkus|cakkms)/i },
   { val: 7, regex: /(?:[еэaа]тти|[еэaа]ти|аттис|зсатти|еттис|гетти|ettu|etti|yetti|ett|eTt|eTT|eTTu|eTTH|eTTm)/i },
   { val: 6, regex: /(?:олти|олты|бодти|бодт|o[jln1]+i?t[a-z0-9]*|olti|ont[a-z0-9]*|oat[a-z0-9]*|ojit[a-z0-9]*|oitu|ontu|onTn|onTM)/i },
-  { val: 5, regex: /(?:беш|бэш|бваш|6e[lwus]+|be[lwus]+|besh|gew[s]*|6ew|6elu)/i },
+  { val: 5, regex: /(?:беш|бэш|бваш|бенги|бенг|6e[lwus]+|be[lwus]+|besh|gew[s]*|6ew|6elu)/i },
   { val: 4, regex: /(?:т[ўоo]рт|тур|тўр|t[yuoó]+[rp]+|to.?rt|tort|typt|topt|typT)/i },
-  { val: 3, regex: /(?:уч|y4|uy|uch|yч|yu|y4y)/i },
-  { val: 2, regex: /(?:икки|ики|мики|кабай|ukk|ikk|mkk|vkkm|vkk|mkkn|ukkn)/i },
-  { val: 1, regex: /(?:бир|оир|6up|6mp|bir)/i },
+  { val: 3, regex: /(?:уч|уч|y4|uy|uch|yч|yu|y4y)/i },
+  { val: 2, regex: /(?:икки|ики|мики|ўрикки|ўрик|урик|урикки|кабай|ukk|ikk|mkk|vkkm|vkk|mkkn|ukkn)/i },
+  { val: 1, regex: /(?:бир|оир|вир|вup|6up|6mp|bir)/i },
 ];
 
 export class CaptchaSolver {
@@ -30,12 +30,24 @@ export class CaptchaSolver {
 
   async init(): Promise<void> {
     if (this.ready && this.worker) return;
-    // Debiandagi uzb_cyrl model bo'lsa shuni, bo'lmasa eng modelini ishlatamiz
-    const langPath = fs.existsSync('/usr/share/tesseract-ocr/5/tessdata/uzb_cyrl.traineddata')
-      ? '/usr/share/tesseract-ocr/5/tessdata'
-      : LANG_PATH;
-    const lang = fs.existsSync('/usr/share/tesseract-ocr/5/tessdata/uzb_cyrl.traineddata') ? 'uzb_cyrl' : 'eng';
-    
+    const debianPath5 = '/usr/share/tesseract-ocr/5/tessdata/uzb_cyrl.traineddata';
+    const debianPath4 = '/usr/share/tesseract-ocr/4.00/tessdata/uzb_cyrl.traineddata';
+    const localUzbPath = path.join(LANG_PATH, 'uzb_cyrl.traineddata');
+
+    let langPath = LANG_PATH;
+    let lang = 'eng';
+
+    if (fs.existsSync(debianPath5)) {
+      langPath = '/usr/share/tesseract-ocr/5/tessdata';
+      lang = 'uzb_cyrl';
+    } else if (fs.existsSync(debianPath4)) {
+      langPath = '/usr/share/tesseract-ocr/4.00/tessdata';
+      lang = 'uzb_cyrl';
+    } else if (fs.existsSync(localUzbPath)) {
+      langPath = LANG_PATH;
+      lang = 'uzb_cyrl';
+    }
+
     this.worker = await createWorker(lang, 1, { langPath, gzip: false, cachePath: os.tmpdir() } as never);
     this.ready = true;
   }
@@ -62,53 +74,84 @@ export class CaptchaSolver {
 
   evaluateExpression(text: string): string | null {
     if (!text) return null;
-    const hasMinus = text.includes('-') || text.includes('—') || text.includes('–') || /минус|айириш|ню/i.test(text);
-    const hasMultiply = text.includes('*') || /купайтириш/i.test(text);
+
+    const hasMinus = /-|—|–|айириш|ayirish|олиш|olish|минус|minus/i.test(text);
+    const hasMultiply = /\*|x|х|кўпайтириш|kupaytirish/i.test(text);
+    const hasPlus = /\+|қўшиш|qoshish|qushish|плюс|plus/i.test(text);
+
     const op = hasMinus ? '-' : (hasMultiply ? '*' : '+');
 
-    let clean = text.replace(/[€€]/g, 'e').replace(/£/g, 'e').replace(/@/g, 'a').toLowerCase()
-      .replace(/[|="?~`_\r\n—–-]/g, ' ').trim();
+    let clean = text.replace(/[€]/g, 'e').replace(/[£]/g, 'e').replace(/[@]/g, 'a').toLowerCase()
+      .replace(/[|="?~`_\r\n]/g, ' ').trim();
 
-    // Bo'sh joy bilan ajratilgan so'zlardan 2 ta sonni topish
-    const words = clean.split(/\s+/);
-    const numTokens: { val: number; idx: number }[] = [];
-    for (let i = 0; i < words.length; i++) {
-      const num = this.parseSingleNumber(words[i]);
-      if (num !== null) {
-        numTokens.push({ val: num, idx: i });
-      }
-    }
-
-    if (numTokens.length >= 2) {
-      const n1 = numTokens[0].val;
-      const n2 = numTokens[1].val;
+    // Standalone raqamlar bo'lsa (masalan: "15 - 7" yoki "15 7")
+    const rawDigits = clean.match(/\b\d+\b/g);
+    if (rawDigits && rawDigits.length >= 2) {
+      const n1 = parseInt(rawDigits[0], 10);
+      const n2 = parseInt(rawDigits[1], 10);
       const resVal = op === '+' ? (n1 + n2) : (op === '-' ? Math.abs(n1 - n2) : (n1 * n2));
       return String(resVal);
     }
 
-    // Agar matnda faqat bitta son bo'lsa (masalan: "йигирма саккиз")
-    const single = this.parseSingleNumber(clean);
-    
-    // MIB captchasi matematik misol (0..30): javob 0 dan 60 gacha bo'lishi kerak.
-    // Xotirda OCR tasodifiy 3 xonali shovqinlarni ("294") bermasligi uchun tekshiramiz.
-    const isValidMathResult = (v: string | null) => {
-      if (v === null) return false;
-      const num = parseInt(v, 10);
-      return !isNaN(num) && num >= 0 && num <= 60;
-    };
+    // Operator belgilarini bo'sh joyga almashtirib tokenlarga ajratamiz
+    const cleanTokensText = clean.replace(/[-+*—–]/g, ' ');
+    const tokens = cleanTokensText.split(/\s+/).filter(Boolean);
+    const parsedNumbers: number[] = [];
 
-    if (isValidMathResult(single ? String(single) : null) && !hasMinus && !hasMultiply && !clean.includes('+')) {
-      return String(single);
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+
+      // Operator so'zlarini o'tkazib yuboramiz
+      if (/^(?:айириш|ayirish|олиш|olish|минус|minus|қўшиш|qoshish|qushish|плюс|plus|кўпайтириш|kupaytirish)$/i.test(token)) {
+        continue;
+      }
+
+      const isTens = /(?:^|\b)(?:ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб|йигирма|йигир|йиғир|йирирма|иирма|yigirma|yugurma)(?:$|\b)/i.test(token);
+      const tensVal = /(?:йигирма|йигир|йиғир|йирирма|иирма|yigirma|yugurma)/i.test(token) ? 20 : 10;
+
+      if (isTens) {
+        // Tokenning o'zi allaqachon birikkan son bo'lsa (masalan "ўнбеш")
+        const selfVal = this.parseSingleNumber(token);
+        if (selfVal !== null && selfVal !== 10 && selfVal !== 20) {
+          parsedNumbers.push(selfVal);
+          continue;
+        }
+
+        // Keyingi token 1..9 oralig'idagi birlik bo'lsa (masalan "ўн" + "беш" = 15)
+        if (i + 1 < tokens.length) {
+          const nextToken = tokens[i + 1];
+          const nextVal = this.parseSingleNumber(nextToken);
+          if (nextVal !== null && nextVal >= 1 && nextVal <= 9) {
+            parsedNumbers.push(tensVal + nextVal);
+            i++; // Keyingi tokenni ham ishlatdik
+            continue;
+          }
+        }
+
+        parsedNumbers.push(tensVal);
+        continue;
+      }
+
+      const val = this.parseSingleNumber(token);
+      if (val !== null) {
+        parsedNumbers.push(val);
+      }
     }
 
-    const numbers = clean.match(/\d+/g);
-    if (numbers && numbers.length >= 2) {
-      const num1 = parseInt(numbers[0]!, 10);
-      const num2 = parseInt(numbers[1]!, 10);
-      const resVal = op === '+' ? (num1 + num2) : (op === '-' ? Math.abs(num1 - num2) : (num1 * num2));
-      return String(resVal);
+    const isValidMathResult = (v: number) => !isNaN(v) && v >= 0 && v <= 60;
+
+    if (parsedNumbers.length >= 2) {
+      const n1 = parsedNumbers[0];
+      const n2 = parsedNumbers[1];
+      const resVal = op === '+' ? (n1 + n2) : (op === '-' ? Math.abs(n1 - n2) : (n1 * n2));
+      if (isValidMathResult(resVal)) return String(resVal);
     }
-    return isValidMathResult(single !== null ? String(single) : null) ? String(single) : null;
+
+    if (parsedNumbers.length === 1 && isValidMathResult(parsedNumbers[0])) {
+      return String(parsedNumbers[0]);
+    }
+
+    return null;
   }
 
   async solve(imageBuffer: Buffer): Promise<string | null> {

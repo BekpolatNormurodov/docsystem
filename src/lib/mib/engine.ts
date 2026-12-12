@@ -285,6 +285,8 @@ export class MibEngine {
         // MIBda qarzdorlik yo'q — toza (runner yozadi)
         return { success: true, pinfl, fio: '', totalDebt: '0', currentDebt: '0', cases: [], step10Url: '' };
       }
+      const newCidMatch = ajaxXml.match(/data-sc-captcha="([^"]+)"/i);
+      if (newCidMatch) currentCaptchaCid = newCidMatch[1]!;
       const newImgMatch = ajaxXml.match(/src="([^"]*antiCache=[^"]*)"/i) || ajaxXml.match(/<img[^>]*src="([^"]+)"/i);
       if (newImgMatch) currentCaptchaImg = new URL(newImgMatch[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
       await sleep(1000);
