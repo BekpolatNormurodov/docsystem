@@ -366,8 +366,8 @@ export class MibEngine {
         continue;
       }
 
-      // captcha yechildi — odam kabi Captcha javobini kiritish va "Qidirish" tugmasini bosish simulyatsiyasi (1.2s - 2.8s)
-      await sleep(Math.floor(Math.random() * 1600) + 1200);
+      // captcha yechildi — Wicket formasi va Anti-Bot filtridan o'tish uchun maqbul insoniy pauza (800ms - 1200ms)
+      await sleep(Math.floor(Math.random() * 400) + 800);
 
       const postBody = new URLSearchParams({ [`${formId}_hf_0`]: '', pinfl: pinfl.trim(), secure_code: String(secureCode).trim(), submit_button: '1' }).toString();
       this.log(`[req] POST ${cleanAjaxUrl} (pinfl=${pinfl}, code=${secureCode})`);
