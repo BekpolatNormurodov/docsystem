@@ -107,7 +107,7 @@ export function PhaseSteps({ p }: { p: PhaseInfo }) {
     <div className="flex flex-col items-stretch gap-2 md:flex-row md:items-center">
       <Step no={1} title={t('1-bosqich · Roʻyxat')} sub={t('SMS’siz: har mijozning ijro ishlari roʻyxati')} active={s1Active} done={s1Done} pct={pct1}
         main={<>{n(p.total - p.pendingNew)} <span className="text-sm font-normal text-muted">/ {n(p.total)} {t('mijoz')}</span></>}
-        rest={s1Done ? t('Hamma mijozning roʻyxati olingan') : <>{t('qoldi')}: <b className="text-fg">{n(p.pendingNew)}</b> {t('mijoz')}</>}
+        rest={s1Done ? t('Hamma mijozning roʻyxati olingan') : <>{n(p.listed)} {t('yakunlandi')} + {n(p.awaiting)} {t('detalda')} · {t('qoldi')}: <b className="text-fg">{n(p.pendingNew)}</b></>}
         bar={s1Done ? 'bg-emerald-500' : 'bg-brand-500'} />
       <svg className="mx-auto h-5 w-5 shrink-0 rotate-90 text-muted md:rotate-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12h14M13 6l6 6-6 6" /></svg>
       <Step no={2} title={t('2-bosqich · Detal')} sub={t('SMS bilan: bizniki ishlarning summa, ijrochi, sud, bank')} active={s2Active} done={s2Done} pct={pct2}
@@ -280,17 +280,17 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
           <div className="grid gap-3 sm:grid-cols-4">
             <div className="rounded-xl border border-line bg-surface p-3 sm:col-span-2">
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-xs text-muted">{t('Tekshirildi')}</span>
+                <span className="text-xs text-muted">{t('Yakunlandi')}</span>
                 <span className="text-lg font-semibold tabular-nums">{n(pr.checked)} <span className="text-sm font-normal text-muted">/ {n(pr.total)}</span> <span className="text-sm text-brand-600 dark:text-brand-400">{pct}%</span></span>
               </div>
               <div className="mt-2 h-2 overflow-hidden rounded-full bg-surface-2"><div className="h-full rounded-full bg-brand-500 transition-[width] duration-500" style={{ width: `${pct}%` }} /></div>
               <div className="mt-1.5 flex flex-wrap justify-between gap-2 text-[11px] text-muted tabular-nums">
                 <span>
                   {mon?.phase?.twoPhase
-                    ? <>{n(mon.phase.pendingNew)} {t('1-bosqich')} · {n(mon.phase.awaiting)} {t('2-bosqich')}</>
+                    ? <>{t('Roʻyxat kutyapti')}: <b className="text-fg">{n(mon.phase.pendingNew)}</b> · {t('Detal kutyapti')}: <b className="text-fg">{n(mon.phase.awaiting)}</b></>
                     : <>{n(pr.pending)} {t('navbatda')}</>}
                 </span>
-                <span className={pr.failed ? 'text-rose-600 dark:text-rose-300' : ''}>{n(pr.failed)} {t('xato')}</span>
+                <span className={pr.failed ? 'text-rose-600 dark:text-rose-300' : ''}>{t('Xato')}: {n(pr.failed)}</span>
               </div>
             </div>
             <div className="rounded-xl border border-line bg-surface p-3">
