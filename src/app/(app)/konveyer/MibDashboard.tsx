@@ -233,8 +233,8 @@ export function MibDashboard({ reportId, reseed, variant = 'konveyer', onChanged
       if (c.status === 'DONE' || c.status === 'CLEAN') listed += 1;
       let miss = false;
       for (const k of c.cases) if (k.isTargetFirm) { oursTotal += 1; if (k.detailFetchedAt) oursDetailed += 1; else miss = true; }
-      if (queued && c.attempts === 0) pendingNew += 1;
-      else if (queued || (c.status === 'DONE' && miss)) awaiting += 1;
+      if (queued && !c.checkedAt) pendingNew += 1;
+      else if ((queued && !!c.checkedAt) || (c.status === 'DONE' && miss)) awaiting += 1;
     }
     return { total: clients.length, listed, pendingNew, awaiting, oursTotal, oursDetailed };
   }, [clients]);
