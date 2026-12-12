@@ -626,7 +626,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: { gt: 0 } }, orderBy: order }))
           ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'DONE', attempts: { lt: MAX_DETAIL_ATTEMPTS }, cases: { some: { isTargetFirm: true, detailFetchedAt: null, archivedAt: null } } }, orderBy: order }))
         : (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))
-          ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order });
+          ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order }));
     if (!client) return false;
     // Telefon raqami run davomida o'zgarishi mumkin (Sozlamalar). Har mijoz oldidan qayta o'qiymiz —
     // aks holda run ESKI raqamga SMS so'rab, hamma ish «SMS kelmadi» bo'lib qolardi (2026-09-30).
