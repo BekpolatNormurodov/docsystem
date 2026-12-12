@@ -41,18 +41,20 @@ const SIM_TONE = [
 
 // Log qatorlari qisqa va belgili (src/lib/mib/run.ts): «✓» natija, «✗» xato, «→ SMS» so'rov, «⏸» kutish,
 // «▶»/«■» boshlanish/tugash, «↻» qayta navbat.
-export function kindOf(msg: string): Exclude<Kind, 'all'> | 'wait' | 'info' {
-  if (msg.includes('✗') || /kelmadi|XATO/.test(msg)) return 'err';
-  if (msg.includes('⏸') || msg.includes('↻')) return 'wait';
+export function kindOf(msg: string): Exclude<Kind, 'all'> | 'wait' | 'http' | 'info' {
+  if (msg.includes('✗') || /kelmadi|XATO|⚠️/.test(msg)) return 'err';
+  if (msg.includes('⏸') || msg.includes('↻') || msg.includes('🔄')) return 'wait';
   if (msg.includes('✓') || msg.includes('≡') || msg.startsWith('▶') || msg.startsWith('■') || /MIBda qarzi yoʻq/.test(msg)) return 'ok';
   if (msg.includes('→ SMS')) return 'sms';
+  if (msg.startsWith('[http]') || msg.startsWith('[req]') || msg.startsWith('[res]')) return 'http';
   return 'info';
 }
 const KIND_STYLE: Record<string, { dot: string; text: string }> = {
   err: { dot: 'bg-rose-400', text: 'text-rose-300' },
   wait: { dot: 'bg-amber-400', text: 'text-amber-200' },
   ok: { dot: 'bg-emerald-400', text: 'text-emerald-300' },
-  sms: { dot: 'bg-sky-400', text: 'text-slate-300' },
+  sms: { dot: 'bg-sky-400', text: 'text-slate-200' },
+  http: { dot: 'bg-cyan-500/80', text: 'text-cyan-200/80' },
   info: { dot: 'bg-slate-500', text: 'text-slate-400' },
 };
 
@@ -282,7 +284,14 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
                 <span className="text-lg font-semibold tabular-nums">{n(pr.checked)} <span className="text-sm font-normal text-muted">/ {n(pr.total)}</span> <span className="text-sm text-brand-600 dark:text-brand-400">{pct}%</span></span>
               </div>
               <div className="mt-2 h-2 overflow-hidden rounded-full bg-surface-2"><div className="h-full rounded-full bg-brand-500 transition-[width] duration-500" style={{ width: `${pct}%` }} /></div>
-              <div className="mt-1.5 flex justify-between text-[11px] text-muted tabular-nums"><span>{n(pr.pending)} {t('navbatda')}</span><span className={pr.failed ? 'text-rose-600 dark:text-rose-300' : ''}>{n(pr.failed)} {t('xato')}</span></div>
+              <div className="mt-1.5 flex flex-wrap justify-between gap-2 text-[11px] text-muted tabular-nums">
+                <span>
+                  {mon?.phase?.twoPhase
+                    ? <>{n(mon.phase.pendingNew)} {t('1-bosqich')} · {n(mon.phase.awaiting)} {t('2-bosqich')}</>
+                    : <>{n(pr.pending)} {t('navbatda')}</>}
+                </span>
+                <span className={pr.failed ? 'text-rose-600 dark:text-rose-300' : ''}>{n(pr.failed)} {t('xato')}</span>
+              </div>
             </div>
             <div className="rounded-xl border border-line bg-surface p-3">
               <div className="text-xs text-muted">{t('Tezlik (oxirgi 15 daq)')}</div>
