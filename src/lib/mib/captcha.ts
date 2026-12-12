@@ -309,7 +309,7 @@ export class CaptchaSolver {
       }
     }
 
-    const isValidMathResult = (v: number) => !isNaN(v) && v >= 1 && v <= 99;
+    const isValidMathResult = (v: number) => !isNaN(v) && v >= 1 && v <= 40;
 
     if (parsedNumbers.length >= 2) {
       const n1 = parsedNumbers[0]!;
