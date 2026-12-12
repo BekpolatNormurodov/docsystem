@@ -582,9 +582,8 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     if (rem <= 0) await finalizeClient(item.clientId, item.pinfl);
   }
 
-  // Saqlagich: mijoz texnik xato berdi. MAX_CONSEC_ERRORS ta ketma-ket bo'lsa — o'sha mijozlarni PENDINGga
-  // qaytaradi (navbat «xato»ga yonib ketmaydi) va ulanish tiklanguncha KUTADI (1/3/5/10 daqiqa), so'ng run
-  // o'zi davom etadi. true → saqlagich ishladi (chaqiruvchi shu mijozni qayta sanamaydi).
+  // Saqlagich: MAX_CONSEC_ERRORS (5) ta ketma-ket xato bo'lsa — proksini yangisiga almashtiradi,
+  // mijozlarni PENDINGga qaytaradi va darhol toza IP bilan davom etadi (1 daqiqalik pauzasiz).
   async function tripBreaker(clientId: number, msg: string): Promise<boolean> {
     consecErrIds.push(clientId);
     if (consecErrIds.length < MAX_CONSEC_ERRORS) return false;
@@ -593,6 +592,18 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     const n = consecErrIds.length;
     await prisma.mibClient.updateMany({ where: { id: { in: consecErrIds }, status: 'FAILED' }, data: { status: 'PENDING', error: null, checkedAt: null } });
     consecErrIds = [];
+
+    if (engine.proxyUrl) {
+      log(`🔄 ${n} ta mijoz ketma-ket xato berdi. Proksi IP almashtirilib, yangi sessiya bilan to'xtovsiz davom etiladi...`);
+      engine.rotateProxy();
+      try {
+        await bootSession();
+      } catch (e: any) {
+        log(`⚠️ Yangi proksi sessiyasini ochishda xato: ${e.message}`);
+      }
+      return true;
+    }
+
     await waitForConnection(`mib.uz bilan ulanish uzildi — ${n} ta mijoz ketma-ket xato berdi (${msg}). Mijozlar navbatda qoldi`);
     return true; // STOP bosilgan bo'lsa asosiy sikl `stillRunning` orqali o'zi chiqadi
   }
