@@ -568,6 +568,10 @@ export class MibEngine {
       }
       const errHtml = await postRes.text();
       this.log(`[captcha] 2-bosqich (Monitoring SMS) captcha javobi (${secureCode}) MIB tomonidan rad etildi ✗ (Attempt ${attempt}/${CAPTCHA_ATTEMPTS})`);
+      const newBaseMatch = errHtml.match(/Wicket\.Ajax\.baseUrl="([^"]*)";/);
+      if (newBaseMatch && newBaseMatch[1]) {
+        baseUrl = newBaseMatch[1]!;
+      }
       const newAction = errHtml.match(/<form[^>]*action="([^"]*)"/i);
       if (newAction && newAction[1]) {
         formActionUrl = new URL(newAction[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
