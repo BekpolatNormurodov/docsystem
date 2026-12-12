@@ -35,7 +35,7 @@ function paethPredictor(a: number, b: number, c: number): number {
   return c;
 }
 
-export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 180): Buffer {
+export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 175, scale = 3): Buffer {
   if (!buf || buf.length < 54 || buf[0] !== 0x89 || buf[1] !== 0x50) return buf;
   try {
     const width = buf.readUInt32BE(16);
@@ -83,7 +83,56 @@ export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 180): Buffer 
       }
     }
 
-    const scale = 2;
+    // 1. Dinamik kontrast va luminance stretching
+    let minLum = 255;
+    let maxLum = 0;
+    const lums = new Float32Array(width * height);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = (y * width + x) * bpp;
+        const r = rawPixels[idx];
+        const g = rawPixels[idx + 1];
+        const b = rawPixels[idx + 2];
+        const l = 0.299 * r + 0.587 * g + 0.114 * b;
+        lums[y * width + x] = l;
+        if (l < minLum) minLum = l;
+        if (l > maxLum) maxLum = l;
+      }
+    }
+    const range = maxLum > minLum ? (maxLum - minLum) : 1;
+
+    // 2. Binarizatsiya maskasi
+    const binary = new Uint8Array(width * height);
+    for (let i = 0; i < lums.length; i++) {
+      const normL = ((lums[i] - minLum) / range) * 255;
+      binary[i] = normL < threshold ? 1 : 0;
+    }
+
+    // 3. Shovqin va yakka piksellarni tozalash (3x3 Despeckle Filter)
+    const cleanBinary = new Uint8Array(width * height);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = y * width + x;
+        if (binary[idx] === 1) {
+          let neighbors = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              const nx = x + dx;
+              const ny = y + dy;
+              if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
+                if (binary[ny * width + nx] === 1) neighbors++;
+              }
+            }
+          }
+          cleanBinary[idx] = neighbors >= 1 ? 1 : 0;
+        } else {
+          cleanBinary[idx] = 0;
+        }
+      }
+    }
+
+    // 4. 3x Kattalashtirish (Enlarged 3x BMP Stream)
     const outW = width * scale;
     const outH = height * scale;
     const rowSize = Math.floor((outW * 3 + 3) / 4) * 4;
@@ -103,13 +152,7 @@ export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 180): Buffer 
 
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
-        const idx = (y * width + x) * bpp;
-        const r = rawPixels[idx];
-        const g = rawPixels[idx + 1];
-        const b = rawPixels[idx + 2];
-        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-
-        const isText = lum < threshold;
+        const isText = cleanBinary[y * width + x] === 1;
         const v = isText ? 0 : 255;
 
         for (let sy = 0; sy < scale; sy++) {
