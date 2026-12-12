@@ -12,7 +12,7 @@ export interface ProxyEndpoint {
 
 export interface ProxyProvider {
   name: string;
-  loadProxies(): Promise<ProxyEndpoint[]> | ProxyEndpoint[];
+  loadProxies(): ProxyEndpoint[] | Promise<ProxyEndpoint[]>;
   isEnabled(): boolean;
 }
 

@@ -15,13 +15,15 @@ export class ProxyService {
     this.providers.set(provider.name, provider);
   }
 
-  public reloadAll(): void {
+  public async reloadAll(): Promise<void> {
     const newEndpoints: ProxyEndpoint[] = [];
     for (const provider of this.providers.values()) {
       if (provider.isEnabled()) {
         try {
-          const loaded = provider.loadProxies();
-          newEndpoints.push(...loaded);
+          const loaded = await provider.loadProxies();
+          if (Array.isArray(loaded)) {
+            newEndpoints.push(...loaded);
+          }
         } catch (e: any) {
           console.warn(`[ProxyService] Provider ${provider.name} failed to load: ${e.message}`);
         }
