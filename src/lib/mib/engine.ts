@@ -11,6 +11,30 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // mib.uz captchasi uchun max optimal urinishlar soni 4 ga oshirildi (har bir urinishda yangi Captcha CID keladi, muvaffaqiyat ehtimoli 99.6%).
 const CAPTCHA_ATTEMPTS = 4;
 
+function saveMibCaptchaAudit(imgBuffer: Buffer, label: string) {
+  try {
+    const dir = path.join(process.cwd(), 'data', 'mib_captchas');
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+    const fileName = `cap_${Date.now()}_${label.replace(/[^a-zA-Z0-9_-]/g, '')}.png`;
+    fs.writeFileSync(path.join(dir, fileName), imgBuffer);
+
+    // Xotirada / diskda joy to'lib ketmasligi uchun eng so'nggi 50 ta rasm saqlanadi
+    const files = fs.readdirSync(dir)
+      .filter((f) => f.startsWith('cap_') && f.endsWith('.png'))
+      .map((f) => ({ name: f, time: fs.statSync(path.join(dir, f)).mtimeMs }))
+      .sort((a, b) => b.time - a.time);
+
+    if (files.length > 50) {
+      for (const oldFile of files.slice(50)) {
+        try { fs.unlinkSync(path.join(dir, oldFile.name)); } catch { /* ignore */ }
+      }
+    }
+  } catch {
+    /* ignore audit write errors */
+  }
+}
+
 export function debtSearchLink(html: string): string | null {
   const links = Array.from(html.matchAll(/<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi));
   const cardMatch = links.find((m) => m[2].includes('Қарздорликни текшириш'));
@@ -226,6 +250,7 @@ export class MibEngine {
           const imgBuffer = await secureClient.fetchCaptchaImage(currentCaptchaCid);
           if (imgBuffer && imgBuffer.length > 100) {
             secureCode = await this.captchaSolver.solve(imgBuffer);
+            saveMibCaptchaAudit(imgBuffer, secureCode || 'unsolved');
             if (secureCode) {
               this.log(`[captcha] MibSecure decros OCR yechildi -> ${secureCode}`);
             } else {
