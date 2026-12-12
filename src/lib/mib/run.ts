@@ -616,7 +616,8 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   async function searchAndQueue(mode?: 'list' | 'detail'): Promise<boolean> {
     const order = [{ attempts: 'asc' as const }, { id: 'asc' as const }];
     const client = mode === 'list'
-      ? await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: order })
+      ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: order }))
+        ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order }))
       : mode === 'detail'
         ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: { gt: 0 } }, orderBy: order }))
           ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'DONE', attempts: { lt: MAX_DETAIL_ATTEMPTS }, cases: { some: { isTargetFirm: true, detailFetchedAt: null, archivedAt: null } } }, orderBy: order }))
