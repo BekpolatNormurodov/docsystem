@@ -25,7 +25,7 @@ const ONES: Ones[] = [
   { val: 4, regex: new RegExp(`${B_START}(?:б[ўо]?р|т[ўоoy]?рт|турт|торт|tyra|қирқ|кирк|вўр|вўрт|нвўр|нвўри|to.?rt|tort|typt|topt)${B_END}`, 'i') },
   { val: 3, regex: new RegExp(`${B_START}(?:уч|ўттиз|оттиз|у4|y4|uy|uch|yч|yu|учч|yg|yc|yq|yr|yha|yga)${B_END}`, 'i') },
   { val: 2, regex: new RegExp(`${B_START}(?:[инuйaа][аaкk]{2,}[инuй]?|[инuй]?кк[инuй]?|йигирма|йигир|ўлгирма|мики|[инuй]нн[инuй]к|[инuй]нн[инuй]кс|ўрикки|урикки|вкки|[инuй]ккu|ukk|ikk|mkk)${B_END}`, 'i') },
-  { val: 1, regex: new RegExp(`${B_START}(?:б[инuй]?р|би|bis|ўн|ун|он|оир|вир|вup|бuр|бирт|6up|6mp|bir|pup|bup|ghlt|glt|gip|bip|ghp|bhp)${B_END}`, 'i') },
+  { val: 1, regex: new RegExp(`${B_START}(?:б[инuй]?р|би|bis|оир|вир|вup|бuр|бирт|6up|6mp|bir|pup|bup|ghlt|glt|gip|bip|ghp|bhp)${B_END}`, 'i') },
 ];
 
 function paethPredictor(a: number, b: number, c: number): number {
