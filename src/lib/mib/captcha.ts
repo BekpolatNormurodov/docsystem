@@ -353,30 +353,19 @@ export class CaptchaSolver {
     if (!isPng && !isBmp && !isJpg) return null;
     let calculated: string | null = null;
     try {
-      // Pass 1: Original image buffer
-      for (const psm of ['7', '8', '6', '13', '11']) {
-        await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
-        const ret = await this.worker.recognize(imageBuffer);
-        const txt = ret.data?.text?.trim() || '';
-        const ans = this.evaluateExpression(txt);
-        if (ans !== null) { calculated = ans; break; }
-      }
-
-      // Pass 2: Preprocessed Binarized 2x BMP image buffer (Threshold 180)
-      if (calculated === null) {
-        const bmpBuffer = preprocessMibCaptchaToBmp(imageBuffer, 180);
-        if (bmpBuffer && bmpBuffer !== imageBuffer) {
-          for (const psm of ['7', '8', '6', '13', '11']) {
-            await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
-            const ret = await this.worker.recognize(bmpBuffer);
-            const txt = ret.data?.text?.trim() || '';
-            const ans = this.evaluateExpression(txt);
-            if (ans !== null) { calculated = ans; break; }
-          }
+      // Pass 1: Preprocessed Binarized 2x BMP image buffer (Optimal Threshold 165 with Wavy Line Filter)
+      const bmpBuffer165 = preprocessMibCaptchaToBmp(imageBuffer, 165);
+      if (bmpBuffer165 && bmpBuffer165 !== imageBuffer) {
+        for (const psm of ['7', '8', '6', '13', '11']) {
+          await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
+          const ret = await this.worker.recognize(bmpBuffer165);
+          const txt = ret.data?.text?.trim() || '';
+          const ans = this.evaluateExpression(txt);
+          if (ans !== null) { calculated = ans; break; }
         }
       }
 
-      // Pass 3: Preprocessed Binarized 2x BMP image buffer (Alternative Threshold 150)
+      // Pass 2: Preprocessed Binarized 2x BMP image buffer (Alternative Threshold 150)
       if (calculated === null) {
         const bmpBuffer150 = preprocessMibCaptchaToBmp(imageBuffer, 150);
         if (bmpBuffer150 && bmpBuffer150 !== imageBuffer) {
@@ -390,17 +379,28 @@ export class CaptchaSolver {
         }
       }
 
-      // Pass 4: Preprocessed Binarized 2x BMP image buffer (Optimal Threshold 165)
+      // Pass 3: Preprocessed Binarized 2x BMP image buffer (Threshold 180)
       if (calculated === null) {
-        const bmpBuffer165 = preprocessMibCaptchaToBmp(imageBuffer, 165);
-        if (bmpBuffer165 && bmpBuffer165 !== imageBuffer) {
+        const bmpBuffer180 = preprocessMibCaptchaToBmp(imageBuffer, 180);
+        if (bmpBuffer180 && bmpBuffer180 !== imageBuffer) {
           for (const psm of ['7', '8', '6', '13', '11']) {
             await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
-            const ret = await this.worker.recognize(bmpBuffer165);
+            const ret = await this.worker.recognize(bmpBuffer180);
             const txt = ret.data?.text?.trim() || '';
             const ans = this.evaluateExpression(txt);
             if (ans !== null) { calculated = ans; break; }
           }
+        }
+      }
+
+      // Pass 4: Original raw image buffer (Fallback)
+      if (calculated === null) {
+        for (const psm of ['7', '8', '6', '13', '11']) {
+          await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
+          const ret = await this.worker.recognize(imageBuffer);
+          const txt = ret.data?.text?.trim() || '';
+          const ans = this.evaluateExpression(txt);
+          if (ans !== null) { calculated = ans; break; }
         }
       }
     } catch (err) {
