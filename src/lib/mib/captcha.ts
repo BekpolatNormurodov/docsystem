@@ -25,7 +25,7 @@ const ONES: Ones[] = [
   { val: 4, regex: new RegExp(`${B_START}(?:б[ўо]?р|т[ўоoy]?рт|турт|торт|tyra|қирқ|кирк|вўр|вўрт|нвўр|нвўри|to.?rt|tort|typt|topt)${B_END}`, 'i') },
   { val: 3, regex: new RegExp(`${B_START}(?:уч|ўттиз|оттиз|у4|y4|uy|uch|yч|yu|учч|yg|yc|yq|yr|yha|yga)${B_END}`, 'i') },
   { val: 2, regex: new RegExp(`${B_START}(?:[инuйaаг][аaкkб]{1,2}[кk][инuй]?|[инuйaаг][аaкkб]{2,}[инuй]?|[инuй]?кк[инuй]?|ўлгирма|мики|гибки|уикеи|[инuй]нн[инuй]к|[инuй]нн[инuй]кс|ўрикки|урикки|вкки|[инuй]ккu|ukk|ikk|mkk)${B_END}`, 'i') },
-  { val: 1, regex: new RegExp(`${B_START}(?:б[инuй]?р|би|bis|bhc|pae|оир|вир|вup|бuр|бирт|6up|6mp|bir|pup|bup|ghlt|glt|gip|bip|ghp|bhp)${B_END}`, 'i') },
+  { val: 1, regex: new RegExp(`${B_START}(?:б[инuй]?р|би|bis|bhc|pae|оир|вир|вр|ўр|5ир|вup|бuр|бирт|6up|6mp|bir|pup|bup|ghlt|glt|gip|bip|ghp|bhp)${B_END}`, 'i') },
 ];
 
 function paethPredictor(a: number, b: number, c: number): number {
@@ -343,6 +343,29 @@ export class CaptchaSolver {
     }
 
     const isValidMathResult = (v: number) => !isNaN(v) && v >= 1 && v <= 39;
+
+    // 1. Agar 3 ta son topilgan bo'lsa:
+    // A) tens + ones + operand (masalan: [10, 5, 1] -> (10+5) - 1 = 14)
+    if (parsedNumbers.length === 3 && parsedNumbers[0]! % 10 === 0 && parsedNumbers[1]! >= 1 && parsedNumbers[1]! <= 9) {
+      const n1 = parsedNumbers[0]! + parsedNumbers[1]!;
+      const n2 = parsedNumbers[2]!;
+      const resVal = op === '+' ? (n1 + n2) : (op === '-' ? Math.abs(n1 - n2) : (n1 * n2));
+      if (isValidMathResult(resVal)) return String(resVal);
+    }
+    // B) noise + tens + operand (masalan: [1, 20, 8] -> 20 - 8 = 12)
+    if (parsedNumbers.length === 3 && parsedNumbers[0]! <= 9 && parsedNumbers[1]! % 10 === 0) {
+      const n1 = parsedNumbers[1]!;
+      const n2 = parsedNumbers[2]!;
+      const resVal = op === '+' ? (n1 + n2) : (op === '-' ? Math.abs(n1 - n2) : (n1 * n2));
+      if (isValidMathResult(resVal)) return String(resVal);
+    }
+    // C) operand + tens + ones (masalan: [1, 20, 5] -> (20+5) - 1 = 24)
+    if (parsedNumbers.length === 3 && parsedNumbers[1]! % 10 === 0 && parsedNumbers[2]! >= 1 && parsedNumbers[2]! <= 9) {
+      const n1 = parsedNumbers[1]! + parsedNumbers[2]!;
+      const n2 = parsedNumbers[0]!;
+      const resVal = op === '+' ? (n1 + n2) : (op === '-' ? Math.abs(n1 - n2) : (n1 * n2));
+      if (isValidMathResult(resVal)) return String(resVal);
+    }
 
     if (parsedNumbers.length >= 2) {
       const n1 = parsedNumbers[0]!;
