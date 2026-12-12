@@ -77,6 +77,9 @@ export class MibEngine {
   }
 
   async request(url: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Response> {
+    // Har bir individual HTTP so'rov (redirect, page fetch, ECDH, captcha, post) orasida tabiatiy micro-pauza (300ms - 700ms)
+    await sleep(Math.floor(Math.random() * 400) + 300);
+
     let targetUrl: string;
     if (url.startsWith('http')) targetUrl = url;
     else if (url.startsWith('/')) targetUrl = `${this.baseUrl}${url}`;
