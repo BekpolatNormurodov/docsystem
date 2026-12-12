@@ -89,7 +89,9 @@ export async function getMibLogsFromJournal(
     try {
       const { size } = await fh.stat();
       if (size === 0) return { lines: [], lastId: afterId };
-      const len = Math.min(size, 1024 * 1024);
+      // Jonli poll (afterId > 0) uchun oxirgi 64 KB yetarli (~500 qator); birinchi ochilishda 512 KB.
+      const maxRead = afterId > 0 ? 64 * 1024 : 512 * 1024;
+      const len = Math.min(size, maxRead);
       const buf = Buffer.alloc(len);
       await fh.read(buf, 0, len, size - len);
       const rows = buf.toString('utf8').split('\n');
