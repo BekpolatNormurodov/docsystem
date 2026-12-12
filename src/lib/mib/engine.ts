@@ -187,10 +187,10 @@ export class MibEngine {
       if (this.proxyUrl) {
         proxyManager.reportFailure(this.proxyUrl);
       }
-      const errMsg = e?.message || String(e);
-      const isProxyError = errMsg.includes('502') || errMsg.includes('Tunneling') || errMsg.includes('ProxyAgent') || errMsg.includes('ECONNRESET') || errMsg.includes('UND_ERR_ABORTED');
+      const fullErrStr = `${e?.message || ''} ${e?.cause?.message || ''} ${e?.cause?.cause?.message || ''} ${String(e?.cause || '')} ${String(e)}`;
+      const isProxyError = /502|Tunneling|ProxyAgent|ECONNRESET|UND_ERR_ABORTED|fetch failed|ETIMEDOUT|ECONNREFUSED|EHOSTUNREACH/i.test(fullErrStr);
       if (isProxyError && retryAttempt < 2) {
-        this.log(`⚠️ Proxy tarmoq xatosi (${this.proxyUrl?.replace(/:[^:@]+@/, ':***@')}): ${errMsg}. Yangi proksiga avto-otilmoqda...`);
+        this.log(`⚠️ Proxy tarmoq xatosi (${this.proxyUrl?.replace(/:[^:@]+@/, ':***@')}): ${e?.message || fullErrStr}. Yangi proksiga avto-otilmoqda...`);
         this.rotateProxy();
         return this.request(url, options, retryAttempt + 1);
       }
@@ -281,7 +281,7 @@ export class MibEngine {
       ajaxUrl = actionMatch ? actionMatch[1]! : null;
     }
     if (!ajaxUrl) throw new Error('Wicket PINFL AJAX yoki Form URL topilmadi.');
-    const cleanAjaxUrl = new URL(ajaxUrl, `${this.baseUrl}/${baseUrl}`).href;
+    let cleanAjaxUrl = new URL(ajaxUrl, `${this.baseUrl}/${baseUrl}`).href;
 
     let currentCaptchaCid = (tabHtml.match(/data-sc-captcha="([^"]+)"/i) || [])[1];
     let secureClient: MibSecureClient | null = null;
@@ -370,6 +370,13 @@ export class MibEngine {
         body: postBody,
       });
       const ajaxXml = await postRes.text();
+      if (ajaxXml.includes('<!DOCTYPE') || ajaxXml.includes('<html') || ajaxXml.includes('Access Denied')) {
+        this.log(`⚠️ MIB WAF Rate-Limit HTML qaytardi! Proksi (${this.proxyUrl?.replace(/:[^:@]+@/, ':***@')}) almashtirilmoqda...`);
+        if (this.proxyUrl) proxyManager.reportFailure(this.proxyUrl);
+        this.rotateProxy();
+        throw new Error('MIB WAF Rate-Limit html block');
+      }
+
       const redirectMatch = ajaxXml.match(/<redirect><!\[CDATA\[([^\]]+)\]\]><\/redirect>/i) || postRes.headers.get('ajax-location');
       const resultPath = (typeof redirectMatch === 'string' ? redirectMatch : redirectMatch?.[1]) || '';
       if (resultPath) {
@@ -379,13 +386,6 @@ export class MibEngine {
         const resultHtml = await resultRes.text();
         return this.parseStep10Results(resultHtml, cleanResultPath, pinfl);
       }
-      // QARZDORLIK YO'Q → mib.uz redirect BERMAYDI, «...фуқарода қарздорлик аниқланмади» degan
-      // feedback qaytaradi (captcha TO'G'RI qabul qilingan). Ilgari buni «redirect yo'q = captcha
-      // xato» deb 10 marta qayta urinardik va oxirida «Captcha yechilmadi» (FAILED) bo'lardi —
-      // holbuki bu odam shunchaki TOZA (MIB da ijro ishi yo'q). Natijada qarzi yo'q PINFL'lar butun
-      // run'ni tiqib qo'yardi (2026-09-16 auditi: qarz yo'q PINFL → 10/10 «yechilmadi»). Endi buni
-      // toza deb qaytaramiz (run.ts uni CLEAN qiladi). Captcha haqiqatan xato bo'lsa mib.uz boshqa
-      // (himoya kodi) feedback beradi — u bu shartga tushmaydi va pastda qayta urinaveramiz.
       if (/қарздорлик[\s\S]{0,40}аниқланмади|qarzdorlik[\s\S]{0,40}aniqlanmadi/i.test(ajaxXml)) {
         this.log(`[captcha] MIB captcha javobini (${secureCode}) qabul qildi ✅ (Qarzdorlik yo'q)`);
         // MIBda qarzdorlik yo'q — toza (runner yozadi)
@@ -395,6 +395,12 @@ export class MibEngine {
       if (newCidMatch) currentCaptchaCid = newCidMatch[1]!;
       const newImgMatch = ajaxXml.match(/src="([^"]*antiCache=[^"]*)"/i) || ajaxXml.match(/<img[^>]*src="([^"]+)"/i);
       if (newImgMatch) currentCaptchaImg = new URL(newImgMatch[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
+
+      // Har bir xato captcha urinishidan so'ng Wicket AJAX listener URL'ini yangilaymiz
+      const newUrlMatch = ajaxXml.match(/Wicket\.Ajax\.ajax\(\{"u":"([^"]+)"/i) || ajaxXml.match(/action="([^"]+)"/i);
+      if (newUrlMatch && newUrlMatch[1]) {
+        cleanAjaxUrl = new URL(newUrlMatch[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
+      }
       await sleep(1000);
     }
     this.log(`${pinfl} ✗ captcha ${CAPTCHA_ATTEMPTS} urinishda yechilmadi`);

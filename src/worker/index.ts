@@ -25,6 +25,7 @@ import { refreshDeliveredReceipts } from '../lib/hippo/refresh-delivered-receipt
 import { attachTalabnomaLetters, backfillTalabnomaDates } from '../lib/hippo/attach-letters';
 import { reconcileTraceAgainstLive } from '../lib/hippo/talabnoma-trace';
 import { liveRegistryIds } from '../lib/hippo/xat';
+import { resumeMibRunsOnBoot, startMibRun, isMibRunActive } from '../lib/mib/run';
 
 // Standalone background worker. Runs in its own process (a Docker container in production) and is the
 // ONLY executor of the heavy document jobs when the web app runs with JOB_MODE=worker. It polls the
@@ -851,6 +852,32 @@ async function quickLoop(): Promise<void> {
   }
 }
 
+async function mibAutoSyncLoop(): Promise<void> {
+  console.log('[worker] MIB 24/7 avto-qidiruv sikli: har 30 soniyada tekshiriladi');
+  await new Promise((r) => setTimeout(r, 20_000));
+  await resumeMibRunsOnBoot().catch((e) => console.error('[worker] MIB runs boot resume xatosi:', e));
+  while (!stopping) {
+    try {
+      const activeReports = await prisma.mibReport.findMany({
+        where: { autoRun: true },
+        select: { id: true },
+      });
+      for (const r of activeReports) {
+        if (!isMibRunActive(r.id)) {
+          const pending = await prisma.mibClient.count({ where: { reportId: r.id, status: 'PENDING' } });
+          if (pending > 0) {
+            console.log(`[worker] MIB hisoboti #${r.id} avto-boshlanmoqda (${pending} ta navbatda)...`);
+            await startMibRun(r.id).catch((e) => console.error(`[worker] MIB start xatosi r#${r.id}:`, e));
+          }
+        }
+      }
+    } catch (e) {
+      console.error('[worker] MIB auto sync xatosi:', e);
+    }
+    await new Promise((r) => setTimeout(r, 30_000));
+  }
+}
+
 void quickLoop().catch((e) => console.error('[worker] tez yo\'lak fatal', e));
 void billingAutoSyncLoop().catch((e) => console.error('[worker] billing auto-sync fatal', e));
 void courtSubmitLoop().catch((e) => console.error('[worker] sud sikli fatal', e));
@@ -861,6 +888,7 @@ void courtDetailSyncLoop().catch((e) => console.error('[worker] sud detali sync 
 void judgeSyncLoop().catch((e) => console.error('[worker] sudya sinxroni fatal', e));
 void courtOutcomeSyncLoop().catch((e) => console.error('[worker] sud natijalari sinxroni fatal', e));
 void hippoStatusSyncLoop().catch((e) => console.error('[worker] talabnoma (hippo) sinxroni fatal', e));
+void mibAutoSyncLoop().catch((e) => console.error('[worker] MIB auto-sync fatal', e));
 
 loop().catch((e) => {
   console.error('[worker] fatal', e);

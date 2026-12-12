@@ -656,6 +656,15 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         } else {
           await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'FAILED', fio2: search.fio || null, checkedAt: new Date(), error: search.message || 'Qidiruv muvaffaqiyatsiz' } });
         }
+        if (engine.proxyUrl) {
+          log(`🔄 ${client.pinfl} sessiya va Sticky Proxy IP yangilanmoqda...`);
+          engine.rotateProxy();
+          try {
+            await bootSession();
+          } catch (e: any) {
+            log(`⚠️ Yangi sessiyani boshlashda xato: ${e.message}`);
+          }
+        }
         if (await tripBreaker(client.id, search.message || 'Qidiruv muvaffaqiyatsiz')) return true;
         await bump(); return true;
       }
