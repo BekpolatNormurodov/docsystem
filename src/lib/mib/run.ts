@@ -650,14 +650,11 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       if (!search.success) {
         log(`${client.pinfl} ✗ ${search.message || 'qidiruv muvaffaqiyatsiz'}`);
         const currentAttempts = (client.attempts ?? 0) + 1;
-        if (currentAttempts < 3) {
-          // Captcha bitta urinishda yechilmasa — mijoz tashlab yuborilmaydi (otib ketilmaydi),
-          // balki toza proksi IP bilan qayta urinish uchun PENDING holatida qoldiriladi.
-          log(`🔄 ${client.pinfl} qayta urinish uchun PENDING holatida saqlandi (${currentAttempts}/3)`);
-          await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'PENDING', attempts: currentAttempts, error: search.message || 'Captcha qayta uriniladi' } });
-        } else {
-          await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'FAILED', attempts: currentAttempts, fio2: search.fio || null, checkedAt: new Date(), error: search.message || 'Qidiruv muvaffaqiyatsiz' } });
-        }
+        // Captcha yoki MIB xatosi bo'lsa — mijoz tashlab yuborilmaydi (FAILED bo'lib qolmaydi),
+        // balki toza proksi IP bilan qayta urinish uchun PENDING holatida saqlanadi.
+        log(`🔄 ${client.pinfl} qayta urinish uchun PENDING holatida saqlandi (urinish: ${currentAttempts})`);
+        await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'PENDING', attempts: currentAttempts, error: search.message || 'Captcha qayta uriniladi' } });
+
         if (engine.proxyUrl) {
           log(`🔄 ${client.pinfl} sessiya va Sticky Proxy IP yangilanmoqda...`);
           engine.rotateProxy();
