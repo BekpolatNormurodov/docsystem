@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { MibEngine } from './engine';
 import { pushMibLog } from './log-buffer';
 import { proxyManager } from './proxy-manager';
+import { formatProxyForLog } from '../proxy/proxy-service';
 
 const VERSION = 1;
 const PREFIX = 'mib-sc-v' + VERSION + '|';
@@ -55,7 +56,7 @@ export class MibSecureClient {
       hs = JSON.parse(hsRawText);
     } catch {
       if (this.engine.proxyUrl) {
-        const msg = `⚠️ Proxy IP WAF/Rate-limited (${this.engine.proxyUrl.replace(/:[^:@]+@/, ':***@')})! Proksi zudlik bilan almashtirilmoqda...`;
+        const msg = `⚠️ Proxy IP WAF/Rate-limited (${formatProxyForLog(this.engine.proxyUrl)})! Proksi zudlik bilan almashtirilmoqda...`;
         console.log(`[mib] ${msg}`);
         try { (this.engine as any).log?.(msg); } catch { /* ignore */ }
         proxyManager.reportRateLimit(this.engine.proxyUrl);
@@ -129,7 +130,7 @@ export class MibSecureClient {
           resData = JSON.parse(resRawText);
         } catch {
           if (this.engine.proxyUrl) {
-            const msg = `⚠️ Proxy IP rate-limited/blocked (${this.engine.proxyUrl.replace(/:[^:@]+@/, ':***@')})! Proksi almashtirilmoqda...`;
+            const msg = `⚠️ Proxy IP rate-limited/blocked (${formatProxyForLog(this.engine.proxyUrl)})! Proksi almashtirilmoqda...`;
             console.log(`[mib] ${msg}`);
             try { (this.engine as any).log?.(msg); } catch { /* ignore */ }
             proxyManager.reportRateLimit(this.engine.proxyUrl);
@@ -144,7 +145,7 @@ export class MibSecureClient {
           if (resData.error === 'sc_rate_limited') {
             const waitSec = Math.max(10, resData.retryAfter || 15);
             if (this.engine.proxyUrl) {
-              const msg = `⚠️ Proxy IP rate-limited (${this.engine.proxyUrl.replace(/:[^:@]+@/, ':***@')})! Proksi zudlik bilan almashtirilmoqda...`;
+              const msg = `⚠️ Proxy IP rate-limited (${formatProxyForLog(this.engine.proxyUrl)})! Proksi zudlik bilan almashtirilmoqda...`;
               console.log(`[mib] ${msg}`);
               try { (this.engine as any).log?.(msg); } catch { /* ignore */ }
               proxyManager.reportRateLimit(this.engine.proxyUrl);

@@ -9,6 +9,7 @@ import { CaptchaSolver } from './captcha';
 import { MibSecureClient } from './secure-client';
 import { decodeEntities, isPersonName } from './breakdown';
 import { proxyManager } from './proxy-manager';
+import { formatProxyForLog } from '../proxy/proxy-service';
 
 const REDIRECTS = [301, 302, 303, 307, 308];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -109,7 +110,7 @@ export class MibEngine {
     if (this.proxyUrl) {
       try {
         this.dispatcher = new ProxyAgent(this.proxyUrl);
-        const masked = this.proxyUrl.replace(/:[^:@]+@/, ':***@');
+        const masked = formatProxyForLog(this.proxyUrl);
         this.log(`🌐 MIB Engine sessiyasi sticky IP proksi orqali ulandi: ${masked}`);
       } catch (e: any) {
         this.log(`⚠️ Proksi agent yaratishda xato: ${e.message}`);
@@ -123,7 +124,7 @@ export class MibEngine {
       this.proxyUrl = nextProxy;
       try {
         this.dispatcher = new ProxyAgent(nextProxy);
-        const masked = nextProxy.replace(/:[^:@]+@/, ':***@');
+        const masked = formatProxyForLog(nextProxy);
         this.log(`🔄 Proxy almashtirildi -> Yangi sticky IP: ${masked}`);
       } catch (e: any) {
         this.log(`⚠️ Proksi agent update xato: ${e.message}`);
@@ -190,7 +191,7 @@ export class MibEngine {
       const fullErrStr = `${e?.message || ''} ${e?.cause?.message || ''} ${e?.cause?.cause?.message || ''} ${String(e?.cause || '')} ${String(e)}`;
       const isProxyError = /502|Tunneling|ProxyAgent|ECONNRESET|UND_ERR_ABORTED|fetch failed|ETIMEDOUT|ECONNREFUSED|EHOSTUNREACH/i.test(fullErrStr);
       if (isProxyError && retryAttempt < 2) {
-        this.log(`⚠️ Proxy tarmoq xatosi (${this.proxyUrl?.replace(/:[^:@]+@/, ':***@')}): ${e?.message || fullErrStr}. Yangi proksiga avto-otilmoqda...`);
+        this.log(`⚠️ Proxy tarmoq xatosi (${formatProxyForLog(this.proxyUrl)}): ${e?.message || fullErrStr}. Yangi proksiga avto-otilmoqda...`);
         this.rotateProxy();
         return this.request(url, options, retryAttempt + 1);
       }
@@ -376,7 +377,7 @@ export class MibEngine {
       });
       const ajaxXml = await postRes.text();
       if (ajaxXml.includes('<!DOCTYPE') || ajaxXml.includes('<html') || ajaxXml.includes('Access Denied')) {
-        this.log(`⚠️ MIB WAF Rate-Limit HTML qaytardi! Proksi (${this.proxyUrl?.replace(/:[^:@]+@/, ':***@')}) almashtirilmoqda...`);
+        this.log(`⚠️ MIB WAF Rate-Limit HTML qaytardi! Proksi (${formatProxyForLog(this.proxyUrl)}) almashtirilmoqda...`);
         if (this.proxyUrl) proxyManager.reportFailure(this.proxyUrl);
         this.rotateProxy();
         throw new Error('MIB WAF Rate-Limit html block');

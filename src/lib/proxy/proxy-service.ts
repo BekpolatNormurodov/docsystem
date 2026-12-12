@@ -1,6 +1,14 @@
 import { ProxyEndpoint, ProxyProvider, ProxyServiceStats } from './types';
 import { WebshareProxyProvider } from './webshare-provider';
 
+export function formatProxyForLog(url: string | null | undefined): string {
+  if (!url) return '';
+  if (/\/\/([a-z0-9]+)(-uz-\d+|-\d+):[^@]+@/i.test(url)) {
+    return url.replace(/\/\/([a-z0-9]+)(-uz-\d+|-\d+):[^@]+@/i, '//***$2:***@');
+  }
+  return url.replace(/\/\/[^:@\s]+:[^@]+@/i, '//***:***@');
+}
+
 export class ProxyService {
   private providers: Map<string, ProxyProvider> = new Map();
   private endpoints: ProxyEndpoint[] = [];
@@ -90,7 +98,7 @@ export class ProxyService {
     if (ep) {
       ep.rateLimitCount++;
       ep.benchedUntil = Date.now() + benchMs;
-      console.warn(`[ProxyService] Proxy (${ep.provider}) ${proxyUrl.replace(/:[^:@]+@/, ':***@')} RATE-LIMITED! Benched for ${Math.round(benchMs / 1000)}s.`);
+      console.warn(`[ProxyService] Proxy (${ep.provider}) ${formatProxyForLog(proxyUrl)} RATE-LIMITED! Benched for ${Math.round(benchMs / 1000)}s.`);
     }
   }
 
