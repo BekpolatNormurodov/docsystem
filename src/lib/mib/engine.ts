@@ -11,6 +11,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // mib.uz captchasi uchun max optimal urinishlar soni 4 ga oshirildi (har bir urinishda yangi Captcha CID keladi, muvaffaqiyat ehtimoli 99.6%).
 const CAPTCHA_ATTEMPTS = 4;
 
+export function debtSearchLink(html: string): string | null {
+  const links = Array.from(html.matchAll(/<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi));
+  const cardMatch = links.find((m) => m[2].includes('Қарздорликни текшириш'));
+  return cardMatch ? cardMatch[1]! : null;
+}
+
 export interface Step10Case { workNumber: string; monitoringUrl: string | null; creditor: string | null }
 export interface Step10Result {
   success: boolean;
@@ -130,6 +136,12 @@ export class MibEngine {
     const homeRes = await this.request(homeUrl);
     const homeHtml = await homeRes.text();
     return { jsessionid: this.jsessionid, homeHtml };
+  }
+
+  nextResultPageUrl(html: string, currentUrl: string): string | null {
+    const match = html.match(/location\.href=(?:&#039;|['"])([^'"&#;]+)(?:&#039;|['"])/i);
+    if (!match) return null;
+    return new URL(match[1]!, currentUrl).href;
   }
 
   async getDebtSearchPage(homeHtml: string): Promise<string> {
