@@ -49,7 +49,22 @@ export class MibSecureClient {
       body: JSON.stringify({ v: VERSION, op: 'hs', pub: toB64(spkiDer) })
     });
 
-    const hs = await hsRes.json() as { kid: string; pub: string; salt: string; now?: number };
+    const hsRawText = await hsRes.text();
+    let hs: { kid: string; pub: string; salt: string; now?: number };
+    try {
+      hs = JSON.parse(hsRawText);
+    } catch {
+      if (this.engine.proxyUrl) {
+        const msg = `⚠️ Proxy IP WAF/Rate-limited (${this.engine.proxyUrl.replace(/:[^:@]+@/, ':***@')})! Proksi zudlik bilan almashtirilmoqda...`;
+        console.log(`[mib] ${msg}`);
+        try { (this.engine as any).log?.(msg); } catch { /* ignore */ }
+        proxyManager.reportRateLimit(this.engine.proxyUrl);
+        this.engine.rotateProxy();
+        return this.handshake();
+      }
+      throw new Error(`MIB /sc handshake javobi JSON emas: ${hsRawText.slice(0, 100)}`);
+    }
+
     const t1 = Date.now();
     this.offset = typeof hs.now === 'number' ? hs.now - Math.round((t0 + t1) / 2) : 0;
     this.kid = hs.kid;
@@ -108,7 +123,23 @@ export class MibSecureClient {
           })
         });
 
-        const resData = await reqRes.json() as { iv: string; ct: string; error?: string; retryAfter?: number };
+        const resRawText = await reqRes.text();
+        let resData: { iv: string; ct: string; error?: string; retryAfter?: number };
+        try {
+          resData = JSON.parse(resRawText);
+        } catch {
+          if (this.engine.proxyUrl) {
+            const msg = `⚠️ Proxy IP rate-limited/blocked (${this.engine.proxyUrl.replace(/:[^:@]+@/, ':***@')})! Proksi almashtirilmoqda...`;
+            console.log(`[mib] ${msg}`);
+            try { (this.engine as any).log?.(msg); } catch { /* ignore */ }
+            proxyManager.reportRateLimit(this.engine.proxyUrl);
+            this.engine.rotateProxy();
+            await this.handshake();
+            continue;
+          }
+          return null;
+        }
+
         if (resData.error) {
           if (resData.error === 'sc_rate_limited') {
             const waitSec = Math.max(10, resData.retryAfter || 15);

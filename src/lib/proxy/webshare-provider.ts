@@ -4,13 +4,6 @@ import { ProxyEndpoint, ProxyProvider } from './types';
 
 export class WebshareProxyProvider implements ProxyProvider {
   public name = 'webshare';
-  private csvPath: string;
-  private jsonPath: string;
-
-  constructor(options?: { csvPath?: string; jsonPath?: string }) {
-    this.csvPath = options?.csvPath || '/Users/khurshid28/Downloads/webshare-endpoints (1).csv';
-    this.jsonPath = options?.jsonPath || path.join(process.cwd(), 'data', 'webshare-proxies.json');
-  }
 
   public isEnabled(): boolean {
     return true;
@@ -19,14 +12,15 @@ export class WebshareProxyProvider implements ProxyProvider {
   public loadProxies(): ProxyEndpoint[] {
     const rawList: string[] = [];
 
-    // 1. Try reading JSON first (fastest and available in Git / Docker container)
-    if (fs.existsSync(this.jsonPath)) {
+    // 1. Try reading JSON file first (fastest, pre-bundled in repository & Docker)
+    const jsonPath = path.join(process.cwd(), 'data', 'webshare-proxies.json');
+    if (fs.existsSync(jsonPath)) {
       try {
-        const jsonContent = fs.readFileSync(this.jsonPath, 'utf-8');
-        const parsed = JSON.parse(jsonContent);
+        const content = fs.readFileSync(jsonPath, 'utf-8');
+        const parsed = JSON.parse(content);
         if (Array.isArray(parsed)) {
           for (const item of parsed) {
-            const url = typeof item === 'string' ? item : item.url;
+            const url = typeof item === 'string' ? item : item?.url;
             if (url && !rawList.includes(url)) {
               rawList.push(url);
             }
@@ -37,36 +31,32 @@ export class WebshareProxyProvider implements ProxyProvider {
       }
     }
 
-    // 2. Try reading CSV if available
-    const altCsvPath = path.join(process.cwd(), 'data', 'webshare-endpoints.csv');
-    const sourceCsv = fs.existsSync(this.csvPath) ? this.csvPath : (fs.existsSync(altCsvPath) ? altCsvPath : null);
-
-    if (sourceCsv) {
-      try {
-        const content = fs.readFileSync(sourceCsv, 'utf-8');
-        for (const line of content.split(/\r?\n/)) {
-          const trimmed = line.trim();
-          if (!trimmed || trimmed.toLowerCase().startsWith('endpoint')) continue;
-          let proxyUrl = trimmed;
-          if (!proxyUrl.startsWith('http://') && !proxyUrl.startsWith('https://')) {
-            proxyUrl = `http://${proxyUrl}`;
-          }
-          if (!rawList.includes(proxyUrl)) {
-            rawList.push(proxyUrl);
+    // 2. If JSON was empty, try CSV files as fallback
+    if (rawList.length === 0) {
+      const csvCandidates = [
+        path.join(process.cwd(), 'data', 'webshare-endpoints.csv'),
+        '/Users/khurshid28/Downloads/webshare-endpoints (1).csv'
+      ];
+      for (const csvPath of csvCandidates) {
+        if (fs.existsSync(csvPath)) {
+          try {
+            const content = fs.readFileSync(csvPath, 'utf-8');
+            for (const line of content.split(/\r?\n/)) {
+              const trimmed = line.trim();
+              if (!trimmed || trimmed.toLowerCase().startsWith('endpoint')) continue;
+              const proxyUrl = trimmed.startsWith('http://') || trimmed.startsWith('https://')
+                ? trimmed
+                : `http://${trimmed}`;
+              if (!rawList.includes(proxyUrl)) {
+                rawList.push(proxyUrl);
+              }
+            }
+            if (rawList.length > 0) break;
+          } catch (e: any) {
+            console.warn(`[WebshareProxyProvider] Error reading CSV (${csvPath}): ${e.message}`);
           }
         }
-      } catch (e: any) {
-        console.warn(`[WebshareProxyProvider] Error reading CSV: ${e.message}`);
       }
-    }
-
-    // Save JSON back for persistence
-    if (rawList.length > 0) {
-      try {
-        const dir = path.dirname(this.jsonPath);
-        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(this.jsonPath, JSON.stringify(rawList, null, 2), 'utf-8');
-      } catch { /* ignore */ }
     }
 
     return rawList.map((url, index) => ({
