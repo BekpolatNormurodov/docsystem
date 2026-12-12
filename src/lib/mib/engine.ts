@@ -270,11 +270,16 @@ export class MibEngine {
     const buttonId = (tabHtml.match(/<button[^>]*id="([^"]+)"/i) || [])[1] || 'ida';
 
     let ajaxUrl: string | null = null;
-    const btnMatch = debtPageHtml.match(new RegExp(`Wicket\\.Ajax\\.ajax\\(\\{"u":"([^"]+)".*?"c":"${buttonId}"`));
+    const allMatches = Array.from(debtPageHtml.matchAll(/Wicket\.Ajax\.ajax\(\{"u":"([^"]+)".*?"c":"([^"]+)"/g));
+    const btnMatch = allMatches.find(m => m[2] === buttonId);
     if (btnMatch) ajaxUrl = btnMatch[1]!;
     else {
-      const formHandlerMatch = debtPageHtml.match(new RegExp(`Wicket\\.Ajax\\.ajax\\(\\{"u":"([^"]+)".*?"f":"${formId}"`));
+      const formHandlerMatch = allMatches.find(m => m[2] === formId);
       if (formHandlerMatch) ajaxUrl = formHandlerMatch[1]!;
+      else {
+        const fallbackMatch = debtPageHtml.match(new RegExp(`Wicket\\.Ajax\\.ajax\\(\\{"u":"([^"]+)",[^}]*?"c":"${buttonId}"`));
+        if (fallbackMatch) ajaxUrl = fallbackMatch[1]!;
+      }
     }
     if (!ajaxUrl) {
       const actionMatch = tabHtml.match(/<form[^>]*action="([^"]*)"/i);
@@ -396,10 +401,11 @@ export class MibEngine {
       const newImgMatch = ajaxXml.match(/src="([^"]*antiCache=[^"]*)"/i) || ajaxXml.match(/<img[^>]*src="([^"]+)"/i);
       if (newImgMatch) currentCaptchaImg = new URL(newImgMatch[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
 
-      // Har bir xato captcha urinishidan so'ng Wicket AJAX listener URL'ini yangilaymiz
-      const newUrlMatch = ajaxXml.match(/Wicket\.Ajax\.ajax\(\{"u":"([^"]+)"/i) || ajaxXml.match(/action="([^"]+)"/i);
-      if (newUrlMatch && newUrlMatch[1]) {
-        cleanAjaxUrl = new URL(newUrlMatch[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
+      // Har bir xato captcha urinishidan so'ng Wicket AJAX listener URL'ini yangilaymiz (buttonId / formId ga mosini topamiz)
+      const newXmlMatches = Array.from(ajaxXml.matchAll(/Wicket\.Ajax\.ajax\(\{"u":"([^"]+)".*?"c":"([^"]+)"/g));
+      const newBtnMatch = newXmlMatches.find(m => m[2] === buttonId) || newXmlMatches.find(m => m[2] === formId);
+      if (newBtnMatch && newBtnMatch[1]) {
+        cleanAjaxUrl = new URL(newBtnMatch[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
       }
       await sleep(1000);
     }

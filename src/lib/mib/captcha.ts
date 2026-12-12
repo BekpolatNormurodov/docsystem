@@ -182,23 +182,8 @@ export class CaptchaSolver {
 
   async init(): Promise<void> {
     if (this.ready && this.worker) return;
-    const debianPath5 = '/usr/share/tesseract-ocr/5/tessdata/uzb_cyrl.traineddata';
-    const debianPath4 = '/usr/share/tesseract-ocr/4.00/tessdata/uzb_cyrl.traineddata';
-    const localUzbPath = path.join(LANG_PATH, 'uzb_cyrl.traineddata');
-
-    let langPath = LANG_PATH;
-    let lang = 'eng';
-
-    if (fs.existsSync(debianPath5)) {
-      langPath = '/usr/share/tesseract-ocr/5/tessdata';
-      lang = 'uzb_cyrl';
-    } else if (fs.existsSync(debianPath4)) {
-      langPath = '/usr/share/tesseract-ocr/4.00/tessdata';
-      lang = 'uzb_cyrl';
-    } else if (fs.existsSync(localUzbPath)) {
-      langPath = LANG_PATH;
-      lang = 'uzb_cyrl';
-    }
+    const langPath = LANG_PATH;
+    const lang = 'eng';
 
     this.worker = await createWorker(lang, 1, { langPath, gzip: false, cachePath: os.tmpdir() } as never);
     this.ready = true;
