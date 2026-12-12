@@ -389,7 +389,7 @@ export class MibEngine {
 
       const redirectMatch = ajaxXml.match(/<redirect><!\[CDATA\[([^\]]+)\]\]><\/redirect>/i) || postRes.headers.get('ajax-location');
       const resultPath = (typeof redirectMatch === 'string' ? redirectMatch : redirectMatch?.[1]) || '';
-      if (resultPath) {
+      if (resultPath && !ajaxXml.includes('Access Denied')) {
         this.log(`[captcha] 1-bosqich (Qarzdorlik qidiruv) captcha javobini (${secureCode}) qabul qildi ✅`);
         const cleanResultPath = new URL(resultPath, `${this.baseUrl}/${baseUrl}`).href;
         const resultRes = await this.request(cleanResultPath);
