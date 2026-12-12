@@ -258,7 +258,9 @@ export class MibEngine {
         continue;
       }
 
-      // captcha yechildi — qidirilmoqda
+      // captcha yechildi — odam kabi Captcha javobini kiritish va "Qidirish" tugmasini bosish simulyatsiyasi (1.2s - 2.8s)
+      await sleep(Math.floor(Math.random() * 1600) + 1200);
+
       const postBody = new URLSearchParams({ [`${formId}_hf_0`]: '', pinfl: pinfl.trim(), secure_code: String(secureCode).trim(), submit_button: '1' }).toString();
       const postRes = await this.request(cleanAjaxUrl, {
         method: 'POST',
