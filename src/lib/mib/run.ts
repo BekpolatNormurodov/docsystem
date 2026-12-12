@@ -623,7 +623,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))
         ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order }))
       : mode === 'detail'
-        ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'DONE', attempts: { lt: MAX_DETAIL_ATTEMPTS }, cases: { some: { isTargetFirm: true, detailFetchedAt: null, archivedAt: null } } }, orderBy: order }))
+        ? (await prisma.mibClient.findFirst({ where: { reportId, status: { in: ['DONE', 'PENDING'] }, attempts: { lt: MAX_DETAIL_ATTEMPTS }, cases: { some: { isTargetFirm: true, detailFetchedAt: null, archivedAt: null } } }, orderBy: order }))
           ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))
           ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order }))
         : (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))

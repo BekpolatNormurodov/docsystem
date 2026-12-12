@@ -404,7 +404,7 @@ export class CaptchaSolver {
 
       // Pass 3.6: Fallback — Preprocessed 4x Scale BMP (Threshold 120/130 - Juda ingichka yoki o'ta xira rasmlar uchun)
       if (calculated === null) {
-        for (const [s, t, psm] of [[4, 120, '6'], [4, 130, '11'], [2, 130, '6'], [4, 150, '6']]) {
+        for (const [s, t, psm] of [[4, 120, '6'], [4, 130, '11'], [2, 130, '6'], [4, 150, '6']] as const) {
           const bmpBuf = preprocessMibCaptchaToBmp(imageBuffer, t, s);
           if (bmpBuf && bmpBuf !== imageBuffer) {
             await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
