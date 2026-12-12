@@ -853,8 +853,8 @@ async function quickLoop(): Promise<void> {
 }
 
 async function mibAutoSyncLoop(): Promise<void> {
-  console.log('[worker] MIB 24/7 avto-qidiruv sikli: har 30 soniyada tekshiriladi');
-  await new Promise((r) => setTimeout(r, 20_000));
+  console.log('[worker] MIB 24/7 avto-qidiruv sikli: har 5 soniyada tekshiriladi');
+  await new Promise((r) => setTimeout(r, 5_000));
   await resumeMibRunsOnBoot().catch((e) => console.error('[worker] MIB runs boot resume xatosi:', e));
   while (!stopping) {
     try {
@@ -874,7 +874,7 @@ async function mibAutoSyncLoop(): Promise<void> {
     } catch (e) {
       console.error('[worker] MIB auto sync xatosi:', e);
     }
-    await new Promise((r) => setTimeout(r, 30_000));
+    await new Promise((r) => setTimeout(r, 5_000));
   }
 }
 

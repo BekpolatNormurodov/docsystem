@@ -74,10 +74,57 @@ export function getMibLogs(afterId = 0, q?: string, limit = 400, reportId?: numb
   return { lines, lastId: seq };
 }
 
+/** Jurnaldan (storage/mib-reports/<id>/run.log) jonli o'qish — web va worker alohida konteynerda bo'lganda
+ *  ham UI har doim worker yozayotgan eng yangi loglarni ko'radi. `id` sifatida `ts * 1000 + idx` ishlatiladi
+ *  (bir millisekundda bir nechta qator bo'lsa ham qat'iy o'suvchi kursor). */
+export async function getMibLogsFromJournal(
+  reportId: number,
+  afterId = 0,
+  q?: string,
+  limit = 400,
+): Promise<{ lines: MibLogLine[]; lastId: number }> {
+  const p = journalPath(reportId);
+  try {
+    const fh = await fs.promises.open(p, 'r');
+    try {
+      const { size } = await fh.stat();
+      if (size === 0) return { lines: [], lastId: afterId };
+      const len = Math.min(size, 1024 * 1024);
+      const buf = Buffer.alloc(len);
+      await fh.read(buf, 0, len, size - len);
+      const rows = buf.toString('utf8').split('\n');
+      if (len < size) rows.shift(); // birinchi qator kesilgan bo'lishi mumkin
+      const all: MibLogLine[] = [];
+      let prevTs = 0;
+      let sub = 0;
+      for (const r of rows) {
+        if (!r) continue;
+        try {
+          const o = JSON.parse(r) as { ts: number; msg: string };
+          if (typeof o.ts !== 'number' || typeof o.msg !== 'string') continue;
+          if (o.ts === prevTs) sub += 1;
+          else { prevTs = o.ts; sub = 0; }
+          const id = o.ts * 1000 + Math.min(sub, 999);
+          all.push({ id, ts: o.ts, msg: o.msg, r: reportId });
+        } catch { /* buzuq qator */ }
+      }
+      const lastId = all.length ? all[all.length - 1]!.id : afterId;
+      let lines = afterId > 0 ? all.filter((l) => l.id > afterId) : all;
+      if (q) {
+        const needle = q.trim();
+        if (needle) lines = lines.filter((l) => l.msg.includes(needle));
+      }
+      if (lines.length > limit) lines = lines.slice(lines.length - limit);
+      return { lines, lastId };
+    } finally {
+      await fh.close();
+    }
+  } catch {
+    return { lines: [], lastId: afterId };
+  }
+}
+
 /** Monitor birinchi ochilganda: diskdagi oldingi loglar + buferdagi joriylari (takrorsiz), oxirgi `limit` ta. */
 export async function getMibLogsWithHistory(reportId: number, limit = 1500): Promise<{ lines: MibLogLine[]; lastId: number }> {
-  const live = getMibLogs(0, undefined, limit, reportId);
-  const firstTs = live.lines.find((l) => l.r === reportId)?.ts ?? Date.now() + 1;
-  const old = live.lines.length < limit ? await journalTail(reportId, limit - live.lines.length, firstTs) : [];
-  return { lines: [...old, ...live.lines], lastId: live.lastId };
+  return getMibLogsFromJournal(reportId, 0, undefined, limit);
 }

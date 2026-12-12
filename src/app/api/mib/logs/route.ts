@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAccess } from '@/lib/auth';
-import { getMibLogs, getMibLogsWithHistory } from '@/lib/mib/log-buffer';
-import { getMibRunInfo, getMibHalt, isMibRunActive, getSavedSimStat } from '@/lib/mib/run';
+import { getMibLogs, getMibLogsFromJournal, getMibLogsWithHistory } from '@/lib/mib/log-buffer';
+import { getMibRunInfo, getMibHalt, getSavedSimStat } from '@/lib/mib/run';
 import { getMibConfig, parseSimSlot } from '@/lib/mib/config';
 
 export const runtime = 'nodejs';
@@ -20,11 +20,13 @@ export async function GET(req: NextRequest) {
   const q = sp.get('q') || undefined;
   const report = Number(sp.get('report')) || 0;
   if (!report) return NextResponse.json(getMibLogs(after, q));
-  // Birinchi o'qish (after=0) — diskdagi oldingi run'lar loglari ham (pauza/restartdan keyin bo'sh qolmasin).
-  const logs = after ? getMibLogs(after, q, 400, report) : await getMibLogsWithHistory(report, 1500);
+  // Har doim umumiy disk jurnalidan (storage/mib-reports/<id>/run.log) o'qiymiz, chunki
+  // MIB ijrosi docsystem_worker konteynerida ishlaydi, web esa faqat o'quvchi.
+  const logs = after ? await getMibLogsFromJournal(report, after, q, 400) : await getMibLogsWithHistory(report, 1500);
 
   const since = new Date(Date.now() - 60 * 60_000);
-  const [cfg, sms, statusRows, recent, saved, pendingNew, awaiting, oursTotal, oursDetailed] = await Promise.all([
+  const [repRow, cfg, sms, statusRows, recent, saved, pendingNew, awaiting, oursTotal, oursDetailed] = await Promise.all([
+    prisma.mibReport.findUnique({ where: { id: report }, select: { autoRun: true } }).catch(() => null),
     getMibConfig(),
     prisma.mibSms.findMany({ where: { createdAt: { gte: since } }, select: { sim: true, consumed: true, code: true, raw: true, createdAt: true }, orderBy: { id: 'desc' }, take: 3000 }).catch(() => []),
     prisma.mibClient.groupBy({ by: ['status'], where: { reportId: report }, _count: { _all: true } }).catch(() => []),
@@ -56,7 +58,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     ...logs,
     monitor: {
-      active: isMibRunActive(report),
+      active: !!repRow?.autoRun,
       run: getMibRunInfo(report),
       saved, // run ishlamayotganda ko'rsatiladigan jamlangan SIM statistikasi
       progress: { total, checked, pending, failed: st.FAILED ?? 0, perMin, etaMin: perMin > 0 ? Math.round(pending / perMin) : null },

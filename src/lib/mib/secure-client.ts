@@ -29,7 +29,7 @@ export class MibSecureClient {
     this.endpointUrl = endpointUrl;
   }
 
-  async handshake(): Promise<void> {
+  async handshake(attempt = 1): Promise<void> {
     // 1. Generate local ECDH P-256 keypair
     const ecdh = crypto.createECDH('prime256v1');
     ecdh.generateKeys();
@@ -55,15 +55,15 @@ export class MibSecureClient {
     try {
       hs = JSON.parse(hsRawText);
     } catch {
-      if (this.engine.proxyUrl) {
-        const msg = `⚠️ Proxy IP WAF/Rate-limited (${formatProxyForLog(this.engine.proxyUrl)})! Proksi zudlik bilan almashtirilmoqda...`;
+      if (this.engine.proxyUrl && attempt < 3) {
+        const msg = `⚠️ Proxy IP WAF/Rate-limited (${formatProxyForLog(this.engine.proxyUrl)}) [urinish ${attempt}/3]! Proksi almashtirilmoqda...`;
         console.log(`[mib] ${msg}`);
         try { (this.engine as any).log?.(msg); } catch { /* ignore */ }
         proxyManager.reportRateLimit(this.engine.proxyUrl);
         this.engine.rotateProxy();
-        return this.handshake();
+        return this.handshake(attempt + 1);
       }
-      throw new Error(`MIB /sc handshake javobi JSON emas: ${hsRawText.slice(0, 100)}`);
+      throw new Error(`MIB /sc handshake javobi JSON emas (urinish ${attempt}): ${hsRawText.slice(0, 100)}`);
     }
 
     const t1 = Date.now();

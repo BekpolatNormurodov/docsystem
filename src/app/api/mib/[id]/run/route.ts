@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAccess } from '@/lib/auth';
-import { runMibReportJob, isMibRunActive, requeueFailedClients, requeueMissingDetail } from '@/lib/mib/run';
+import { requeueFailedClients, requeueMissingDetail } from '@/lib/mib/run';
 import { getMibConfig } from '@/lib/mib/config';
 import { getT } from '@/lib/i18n/server';
 
@@ -18,9 +18,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ error: t('id noto‘g‘ri') }, { status: 400 });
   const report = await prisma.mibReport.findUnique({ where: { id }, select: { autoRun: true, total: true } });
   if (!report) return NextResponse.json({ error: t('Hisobot topilmadi') }, { status: 404 });
-  // A live loop for this report → truly already running. autoRun=true with NO live loop = stale flag
-  // left by a process restart; treat GO as a resume.
-  if (report.autoRun && isMibRunActive(id)) return NextResponse.json({ error: t('Allaqachon ishlayapti') }, { status: 409 });
+  // Single-runner: MIB hisobotini faqat docsystem_worker ishlatadi.
+  // autoRun allaqachon true bo'lsa, worker uni ishlatyapti yoki 5 soniyada boshlaydi.
+  if (report.autoRun) return NextResponse.json({ error: t('Allaqachon ishlayapti') }, { status: 409 });
 
   // «Xatolarni davom ettirish»: body { retryFailed: true } → FAILED mijozlar qayta navbatga.
   const body = await req.json().catch(() => ({}));
@@ -36,13 +36,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   if (pending === 0) return NextResponse.json({ error: t('Tekshiriladigan (PENDING) mijoz yo‘q') }, { status: 422 });
 
   const cfg = await getMibConfig();
-  const job = await prisma.job.create({ data: { type: 'MIB_RUN', status: 'PENDING', total: pending, params: { reportId: id } } });
-  await prisma.mibReport.update({ where: { id }, data: { autoRun: true, runJobId: job.id } });
+  // Faqat DB'da autoRun=true qilamiz — docsystem_worker 5 soniya ichida o'zi ishga tushiradi.
+  await prisma.mibReport.update({ where: { id }, data: { autoRun: true, runJobId: null } });
 
-  // Fire-and-forget inline loop. Resumable if the process dies (re-press GO).
-  void runMibReportJob(job.id).catch(async () => {
-    await prisma.mibReport.update({ where: { id }, data: { autoRun: false, runJobId: null } }).catch(() => {});
-  });
-
-  return NextResponse.json({ jobId: job.id, pending, requeued, redo, phoneConfigured: !!cfg.phone, intervalSec: cfg.intervalSec });
+  return NextResponse.json({ queued: true, pending, requeued, redo, phoneConfigured: !!cfg.phone, intervalSec: cfg.intervalSec });
 }
