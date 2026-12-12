@@ -454,7 +454,13 @@ export class MibEngine {
     const formHtml = formMatch ? formMatch[0] : html;
     const formActionMatch = formHtml.match(/<form[^>]*action="([^"]*)"/i);
     const rawAction = formActionMatch ? formActionMatch[1]! : '';
-    const formActionUrl = new URL(rawAction, `${this.baseUrl}/${baseUrl}`).href;
+    let formActionUrl = new URL(rawAction, `${this.baseUrl}/${baseUrl}`).href;
+
+    let currentCaptchaCid = (formHtml.match(/data-sc-captcha="([^"]+)"/i) || [])[1];
+    let secureClient: MibSecureClient | null = null;
+    if (currentCaptchaCid) {
+      secureClient = new MibSecureClient(this, `${this.baseUrl}/sc`);
+    }
 
     let currentCaptchaImg: string | null = null;
     const captchaMatch = formHtml.match(/<img[^>]*alt="Защитный код"[^>]*src="([^"]+)"/i) || formHtml.match(/<img[^>]*src="([^"]+)"/i);
@@ -462,7 +468,21 @@ export class MibEngine {
 
     for (let attempt = 1; attempt <= CAPTCHA_ATTEMPTS; attempt++) {
       let secureCode: string | null = null;
-      if (currentCaptchaImg) {
+
+      // 1-ustuvorlik: MibSecure (ECDH/AES-256-GCM shifrlangan captcha)
+      if (currentCaptchaCid && secureClient) {
+        try {
+          const imgBuffer = await secureClient.fetchCaptchaImage(currentCaptchaCid);
+          if (imgBuffer && imgBuffer.length > 100) {
+            secureCode = await this.captchaSolver.solve(imgBuffer);
+          }
+        } catch (e) {
+          this.log(`monitoring secure captcha yuklanmadi: ${(e as Error).message}`);
+        }
+      }
+
+      // 2-ustuvorlik: Oddiy HTTP captcha URL
+      if (!secureCode && currentCaptchaImg) {
         try {
           const imgRes = await this.request(currentCaptchaImg);
           const imgBuffer = Buffer.from(await imgRes.arrayBuffer());
@@ -522,6 +542,12 @@ export class MibEngine {
         return { success: true, step16Url, verifyFormAction };
       }
       const errHtml = await postRes.text();
+      const newAction = errHtml.match(/<form[^>]*action="([^"]*)"/i);
+      if (newAction && newAction[1]) {
+        formActionUrl = new URL(newAction[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
+      }
+      const newCid = errHtml.match(/data-sc-captcha="([^"]+)"/i);
+      if (newCid) currentCaptchaCid = newCid[1]!;
       const newImg = errHtml.match(/<form[^>]*id="pinfl_form"[\s\S]*?<img[^>]*src="([^"]+)"/i) || errHtml.match(/src="([^"]*antiCache=[^"]*)"/i);
       if (newImg) currentCaptchaImg = new URL(newImg[1]!.replace(/&amp;/g, '&'), formActionUrl).href;
       await sleep(1000);
