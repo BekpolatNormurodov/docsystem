@@ -24,6 +24,7 @@ RUN npx prisma generate
 COPY tsconfig.json ./
 COPY src ./src
 COPY data ./data
+COPY tessdata ./tessdata
 # Xizmat skriptlari (sud partiyasini davom ettirish, sinxronizatsiya va h.k.) — ular aynan
 # SHU konteynerda ishlatiladi (chromium va cabinet sessiyalari shu yerda). Avval scripts/
 # .dockerignore'da edi va konteynerda umuman yo'q edi: `npx tsx scripts/...` MODULE_NOT_FOUND
