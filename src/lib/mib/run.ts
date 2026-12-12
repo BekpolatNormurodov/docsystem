@@ -592,7 +592,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     // «Uchishdagi» ishlar eski sessiyaga bog'liq — kutishdan oldin tugatib olamiz (aks holda SMS'i yo'qoladi).
     while (inflight.length) await drainOldest();
     const n = consecErrIds.length;
-    await prisma.mibClient.updateMany({ where: { id: { in: consecErrIds }, status: 'FAILED' }, data: { status: 'PENDING', error: null, checkedAt: null } });
+    await prisma.mibClient.updateMany({ where: { id: { in: consecErrIds } }, data: { status: 'PENDING', error: null, checkedAt: null } });
     consecErrIds = [];
 
     if (engine.proxyUrl) {
