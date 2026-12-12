@@ -243,9 +243,9 @@ export class CaptchaSolver {
   evaluateExpression(text: string): string | null {
     if (!text) return null;
 
-    const hasMinus = /-|—|–|айириш|ayirish|олиш|olish|минус|minus/i.test(text);
+    const hasMinus = /-|—|–|айириш|ayirish|олиш|olish|минус|minus|айир|айр|ариш/i.test(text);
     const hasMultiply = /\*|x|х|кўпайтириш|kupaytirish/i.test(text);
-    const hasPlus = /\+|қўшиш|qoshish|qushish|плюс|plus/i.test(text);
+    const hasPlus = /\+|қўшиш|qoshish|qushish|плюс|plus|кошиш|куши/i.test(text);
 
     const op = hasMinus ? '-' : (hasMultiply ? '*' : '+');
 
@@ -358,6 +358,20 @@ export class CaptchaSolver {
           for (const psm of ['7', '8', '6', '13', '11']) {
             await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
             const ret = await this.worker.recognize(bmpBuffer150);
+            const txt = ret.data?.text?.trim() || '';
+            const ans = this.evaluateExpression(txt);
+            if (ans !== null) { calculated = ans; break; }
+          }
+        }
+      }
+
+      // Pass 4: Preprocessed Binarized 2x BMP image buffer (Optimal Threshold 165)
+      if (calculated === null) {
+        const bmpBuffer165 = preprocessMibCaptchaToBmp(imageBuffer, 165);
+        if (bmpBuffer165 && bmpBuffer165 !== imageBuffer) {
+          for (const psm of ['7', '8', '6', '13', '11']) {
+            await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
+            const ret = await this.worker.recognize(bmpBuffer165);
             const txt = ret.data?.text?.trim() || '';
             const ans = this.evaluateExpression(txt);
             if (ans !== null) { calculated = ans; break; }
