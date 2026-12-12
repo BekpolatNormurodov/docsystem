@@ -21,7 +21,7 @@ const ONES: Ones[] = [
   { val: 5, regex: /(?:беш|бэш|бваш|бенги|бенг|6e[lwus]+|be[lwus]+|besh|gew[s]*|6ew|6elu)/i },
   { val: 4, regex: /(?:т[ўоo]рт|тур|тўр|t[yuoó]+[rp]+|to.?rt|tort|typt|topt|typT)/i },
   { val: 3, regex: /(?:уч|уч|y4|uy|uch|yч|yu|y4y)/i },
-  { val: 2, regex: /(?:икки|ики|мики|ўрикки|ўрик|урик|урикки|кабай|ukk|ikk|mkk|vkkm|vkk|mkkn|ukkn)/i },
+  { val: 2, regex: /(?:икки|ики|мики|инник|инникс|ўрикки|ўрик|урик|урикки|кабай|ukk|ikk|mkk|vkkm|vkk|mkkn|ukkn)/i },
   { val: 1, regex: /(?:бир|оир|вир|вup|6up|6mp|bir)/i },
 ];
 
@@ -109,7 +109,7 @@ export function preprocessMibCaptchaToBmp(buf: Buffer): Buffer {
         const b = rawPixels[idx + 2];
         const lum = 0.299 * r + 0.587 * g + 0.114 * b;
 
-        const isText = lum < 170;
+        const isText = lum < 180;
         const v = isText ? 0 : 255;
 
         for (let sy = 0; sy < scale; sy++) {
