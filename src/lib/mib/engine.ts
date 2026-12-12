@@ -390,6 +390,9 @@ export class MibEngine {
         await sleep(1000);
         continue;
       }
+      // captcha yechildi — odam kabi Captcha va telefon kiritish simulyatsiyasi (1.2s - 2.8s)
+      await sleep(Math.floor(Math.random() * 1600) + 1200);
+
       const postBody = new URLSearchParams({ submit_button: 'x', pinfl: pinfl.trim(), work_number: workNumber.trim(), phone: formattedPhone, secure_code: String(secureCode).trim() }).toString();
       const postRes = await this.request(formActionUrl, {
         method: 'POST',
