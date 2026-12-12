@@ -645,7 +645,10 @@ export function MibDashboard({ reportId, reseed, variant = 'konveyer', onChanged
                       <td className="px-3 py-2 text-right tabular-nums">{c.remainingSum > 0 ? som(c.remainingSum) : '—'}</td>
                       <td className="px-3 py-2 text-center">
                         <span className={cx('badge', STATUS_STYLE[c.status] ?? 'border-line text-muted')}>
-                          {c.status === 'RUNNING' ? <Spinner size={11} className="mr-1" /> : null}{t(STATUS_LABEL[c.status] ?? c.status)}
+                          {c.status === 'RUNNING' ? <Spinner size={11} className="mr-1" /> : null}
+                          {c.status === 'PENDING'
+                            ? (c.checkedAt ? t('2-bosqich') : c.attempts > 0 ? `${t('Qayta')} (${c.attempts}/4)` : t('Navbatda'))
+                            : t(STATUS_LABEL[c.status] ?? c.status)}
                         </span>
                       </td>
                     </tr>
