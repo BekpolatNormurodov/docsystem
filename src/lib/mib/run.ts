@@ -629,11 +629,12 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     // «Uchishdagi» ishlar eski sessiyaga bog'liq — kutishdan oldin tugatib olamiz (aks holda SMS'i yo'qoladi).
     while (inflight.length) await drainOldest();
     const n = consecErrIds.length;
-    await prisma.mibClient.updateMany({ where: { id: { in: consecErrIds } }, data: { status: 'PENDING', error: null, checkedAt: new Date() } });
+    // Faqat 4 urinishga yetmagan (attempts < 4) mijozlarni PENDING da qoldiramiz, checkedAt ni buzmaymiz!
+    await prisma.mibClient.updateMany({ where: { id: { in: consecErrIds }, attempts: { lt: 4 } }, data: { status: 'PENDING' } });
     consecErrIds = [];
 
     if (engine.proxyUrl) {
-      log(`🔄 ${n} ta mijoz ketma-ket xato berdi. Proksi IP almashtirilib, yangi sessiya bilan to'xtovsiz davom etiladi...`);
+      log(`↻ ${n} ta ketma-ket xato · proxy va sessiya yangilanmoqda...`);
       engine.rotateProxy();
       try {
         await bootSession();
@@ -690,9 +691,15 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       if (!search.success) {
         const currentAttempts = (client.attempts ?? 0) + 1;
         const reason = search.message || 'qidiruv muvaffaqiyatsiz';
-        log(`↻ ${client.pinfl} · PENDING (urinish ${currentAttempts}) · ${reason}`);
-        // 1-bosqich muvaffaqiyatsiz bo'lsa checkedAt=null qoladi (2-bosqichga soxta o'tmasin).
-        await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'PENDING', attempts: currentAttempts, checkedAt: client.checkedAt ?? null, error: reason.slice(0, 180) } });
+        const exhausted = currentAttempts >= 4;
+        if (exhausted) {
+          log(`${client.pinfl} ✗ FAILED (${currentAttempts}/4 urinish) · ${reason}`);
+          await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'FAILED', attempts: currentAttempts, checkedAt: new Date(), error: reason.slice(0, 180) } });
+        } else {
+          log(`↻ ${client.pinfl} · PENDING (${currentAttempts}/4) · ${reason}`);
+          // 1-bosqich muvaffaqiyatsiz bo'lsa checkedAt=null qoladi (2-bosqichga soxta o'tmasin).
+          await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'PENDING', attempts: currentAttempts, checkedAt: client.checkedAt ?? null, error: reason.slice(0, 180) } });
+        }
 
         // Faqat haqiqiy tarmoq/WAF/rate-limit xatosida proxy almashtiriladi (yaxshi sticky IP bekorga buzilmasin).
         const isProxyOrWaf = /WAF|proxy|timeout|socket|network|429|403|502|503|rate|ECONNRESET|ETIMEDOUT/i.test(reason);
@@ -817,15 +824,17 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     } catch (e) {
       const msg = (e as Error).message || String(e);
       log(`${client.pinfl} ✗ ${msg.slice(0, 160)}`);
-      // Texnik xatolik (WAF, proxy, tarmoq, 502/503/429) bo'lsa mijoz FAILED qilinmaydi,
-      // PENDING holatida qoladi va checkedAt o'zgartirilmaydi (1-bosqichdagilar 2-bosqichga soxta o'tmasin).
+      // Texnik xatolik (WAF, proxy, tarmoq, 502/503/429) va urinish < 4 bo'lsa PENDING da qoladi
+      // (checkedAt buzilmaydi); 4 urinish tugasa FAILED bo'lib boshqa mijozlarni ushlab turmaydi.
+      const currentAttempts = (client.attempts ?? 0) + 1;
       const isTransient = /WAF|proxy|timeout|socket|network|ECONNRESET|ETIMEDOUT|429|502|503/i.test(msg);
+      const keepPending = isTransient && currentAttempts < 4;
       await prisma.mibClient.update({
         where: { id: client.id },
         data: {
-          status: isTransient ? 'PENDING' : 'FAILED',
+          status: keepPending ? 'PENDING' : 'FAILED',
           error: msg.slice(0, 180),
-          ...(isTransient ? {} : { checkedAt: new Date() }),
+          ...(keepPending ? {} : { checkedAt: new Date() }),
         }
       });
       // Sessiyani ALMASHTIRISHDAN OLDIN «uchishдаги» ishларни tugatamiz: ularning verify-formasi ESKI
