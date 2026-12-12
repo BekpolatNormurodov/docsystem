@@ -276,6 +276,9 @@ export class CaptchaSolver {
     let clean = text.replace(/[€]/g, 'e').replace(/[£]/g, 'e').replace(/[@]/g, 'a').toLowerCase()
       .replace(/[|="?~`_\r\n]/g, ' ').trim();
 
+    // OCR buzilishlari (Lr=, ——— va h.k.) ni tozalash
+    clean = clean.replace(/\blr\b/gi, '').replace(/—{2,}/g, '-').trim();
+
     // Operator belgilarini bo'sh joyga almashtirib tokenlarga ajratamiz
     const cleanTokensText = clean.replace(/[-+*—–]/g, ' ');
     const tokens = cleanTokensText.split(/\s+/).filter(Boolean);
@@ -363,6 +366,9 @@ export class CaptchaSolver {
           await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
           const ret = await this.worker.recognize(bmpBuffer165);
           const txt = ret.data?.text?.trim() || '';
+          if (process.env.DEBUG_CAPTCHA === 'true') {
+            console.log(`[captcha debug] Pass 1 (thresh 165, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
+          }
           const ans = this.evaluateExpression(txt);
           if (ans !== null) { calculated = ans; break; }
         }
@@ -376,6 +382,9 @@ export class CaptchaSolver {
             await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
             const ret = await this.worker.recognize(bmpBuffer150);
             const txt = ret.data?.text?.trim() || '';
+            if (process.env.DEBUG_CAPTCHA === 'true') {
+              console.log(`[captcha debug] Pass 2 (thresh 150, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
+            }
             const ans = this.evaluateExpression(txt);
             if (ans !== null) { calculated = ans; break; }
           }
@@ -390,6 +399,9 @@ export class CaptchaSolver {
             await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
             const ret = await this.worker.recognize(bmpBuffer180);
             const txt = ret.data?.text?.trim() || '';
+            if (process.env.DEBUG_CAPTCHA === 'true') {
+              console.log(`[captcha debug] Pass 3 (thresh 180, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
+            }
             const ans = this.evaluateExpression(txt);
             if (ans !== null) { calculated = ans; break; }
           }
@@ -402,6 +414,9 @@ export class CaptchaSolver {
           await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
           const ret = await this.worker.recognize(imageBuffer);
           const txt = ret.data?.text?.trim() || '';
+          if (process.env.DEBUG_CAPTCHA === 'true') {
+            console.log(`[captcha debug] Pass 4 (raw, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
+          }
           const ans = this.evaluateExpression(txt);
           if (ans !== null) { calculated = ans; break; }
         }
