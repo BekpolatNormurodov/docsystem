@@ -646,8 +646,15 @@ export async function runMibReportJob(jobId: number): Promise<void> {
 
       if (!search.success) {
         log(`${client.pinfl} ✗ ${search.message || 'qidiruv muvaffaqiyatsiz'}`);
-        await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'FAILED', fio2: search.fio || null, checkedAt: new Date(), error: search.message || 'Qidiruv muvaffaqiyatsiz' } });
-        // Captcha ketma-ket yechilmasa ham bu tizimli nosozlik (sahifa buzilgan / blok) — saqlagichga sanaladi.
+        const currentAttempts = client.attempts ?? 1;
+        if (currentAttempts < 3) {
+          // Captcha bitta urinishda yechilmasa — mijoz tashlab yuborilmaydi (otib ketilmaydi),
+          // balki toza proksi IP bilan qayta urinish uchun PENDING holatida qoldiriladi.
+          log(`🔄 ${client.pinfl} qayta urinish uchun PENDING holatida saqlandi (${currentAttempts}/3)`);
+          await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'PENDING', error: search.message || 'Captcha qayta uriniladi' } });
+        } else {
+          await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'FAILED', fio2: search.fio || null, checkedAt: new Date(), error: search.message || 'Qidiruv muvaffaqiyatsiz' } });
+        }
         if (await tripBreaker(client.id, search.message || 'Qidiruv muvaffaqiyatsiz')) return true;
         await bump(); return true;
       }
