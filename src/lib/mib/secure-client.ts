@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { MibEngine } from './engine';
 import { pushMibLog } from './log-buffer';
+import { proxyManager } from './proxy-manager';
 
 const VERSION = 1;
 const PREFIX = 'mib-sc-v' + VERSION + '|';
@@ -111,10 +112,18 @@ export class MibSecureClient {
         if (resData.error) {
           if (resData.error === 'sc_rate_limited') {
             const waitSec = Math.max(10, resData.retryAfter || 15);
-            const msg = `⏸ MIB serveri Rate Limit berdi! ${waitSec} soniya (${Math.ceil(waitSec / 60)} daqiqa) avto-kutish...`;
-            console.log(`[mib] ${msg}`);
-            try { (this.engine as any).log?.(msg); } catch { /* ignore */ }
-            await new Promise(r => setTimeout(r, waitSec * 1000));
+            if (this.engine.proxyUrl) {
+              const msg = `⚠️ Proxy IP rate-limited (${this.engine.proxyUrl.replace(/:[^:@]+@/, ':***@')})! Proksi zudlik bilan almashtirilmoqda...`;
+              console.log(`[mib] ${msg}`);
+              try { (this.engine as any).log?.(msg); } catch { /* ignore */ }
+              proxyManager.reportRateLimit(this.engine.proxyUrl);
+              this.engine.rotateProxy();
+            } else {
+              const msg = `⏸ MIB serveri Rate Limit berdi! ${waitSec} soniya (${Math.ceil(waitSec / 60)} daqiqa) avto-kutish...`;
+              console.log(`[mib] ${msg}`);
+              try { (this.engine as any).log?.(msg); } catch { /* ignore */ }
+              await new Promise(r => setTimeout(r, waitSec * 1000));
+            }
             await this.handshake();
             continue;
           }

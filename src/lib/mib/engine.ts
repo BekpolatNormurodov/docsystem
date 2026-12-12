@@ -4,9 +4,11 @@
 // (captcha) → submitSmsCode (OTP) → fetchExecutionDetails (Step 19).
 import fs from 'node:fs';
 import path from 'node:path';
+import { fetch as undiciFetch, ProxyAgent, Dispatcher } from 'undici';
 import { CaptchaSolver } from './captcha';
 import { MibSecureClient } from './secure-client';
 import { decodeEntities, isPersonName } from './breakdown';
+import { proxyManager } from './proxy-manager';
 
 const REDIRECTS = [301, 302, 303, 307, 308];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -71,6 +73,14 @@ export class MibSmsNotRequested extends Error {
   constructor(public kind: 'captcha' | 'other', public detail: string) { super(`SMS soʻralmadi (${kind === 'captcha' ? 'captcha rad etildi' : detail})`); }
 }
 
+export interface MibEngineOptions {
+  captcha?: CaptchaSolver;
+  log?: (m: string) => void;
+  timeoutMs?: number;
+  proxyUrl?: string | null;
+  useProxy?: boolean;
+}
+
 export class MibEngine {
   baseUrl: string;
   cookies = new Map<string, string>();
@@ -78,14 +88,48 @@ export class MibEngine {
   /** Oxirgi olingan ijro-detal sahifasi (diagnostika: parser namunasi uchun, run.ts vaqti-vaqti bilan saqlaydi). */
   lastDetailHtml = '';
   captchaSolver: CaptchaSolver;
+  proxyUrl: string | null = null;
+  private dispatcher: Dispatcher | undefined;
   private log: (m: string) => void;
   private timeoutMs: number;
 
-  constructor(baseUrl = 'https://mib.uz', opts: { captcha?: CaptchaSolver; log?: (m: string) => void; timeoutMs?: number } = {}) {
+  constructor(baseUrl = 'https://mib.uz', opts: MibEngineOptions = {}) {
     this.baseUrl = baseUrl.replace(/\/+$/, '');
     this.captchaSolver = opts.captcha ?? new CaptchaSolver();
     this.log = opts.log ?? (() => {});
     this.timeoutMs = opts.timeoutMs ?? 30_000;
+
+    const useProxy = opts.useProxy ?? true;
+    if (opts.proxyUrl !== undefined) {
+      this.proxyUrl = opts.proxyUrl;
+    } else if (useProxy) {
+      this.proxyUrl = proxyManager.getProxy();
+    }
+
+    if (this.proxyUrl) {
+      try {
+        this.dispatcher = new ProxyAgent(this.proxyUrl);
+        const masked = this.proxyUrl.replace(/:[^:@]+@/, ':***@');
+        this.log(`🌐 MIB Engine sessiyasi sticky IP proksi orqali ulandi: ${masked}`);
+      } catch (e: any) {
+        this.log(`⚠️ Proksi agent yaratishda xato: ${e.message}`);
+      }
+    }
+  }
+
+  public rotateProxy(newProxyUrl?: string): string | null {
+    const nextProxy = newProxyUrl ?? proxyManager.getProxy();
+    if (nextProxy) {
+      this.proxyUrl = nextProxy;
+      try {
+        this.dispatcher = new ProxyAgent(nextProxy);
+        const masked = nextProxy.replace(/:[^:@]+@/, ':***@');
+        this.log(`🔄 Proxy almashtirildi -> Yangi sticky IP: ${masked}`);
+      } catch (e: any) {
+        this.log(`⚠️ Proksi agent update xato: ${e.message}`);
+      }
+    }
+    return this.proxyUrl;
   }
 
   private updateCookies(response: Response): void {
@@ -131,20 +175,29 @@ export class MibEngine {
     const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
     let response: Response;
     try {
-      response = await fetch(targetUrl, {
+      response = await undiciFetch(targetUrl, {
         method: options.method || 'GET',
         headers,
         body: options.body,
         redirect: 'manual',
         signal: ctrl.signal,
-      });
+        dispatcher: this.dispatcher,
+      }) as unknown as Response;
     } catch (e) {
+      if (this.proxyUrl) {
+        proxyManager.reportFailure(this.proxyUrl);
+      }
       if ((e as Error).name === 'AbortError') throw new Error(`mib.uz javob bermadi (timeout ${this.timeoutMs}ms): ${targetUrl}`);
       throw e;
     } finally {
       clearTimeout(timer);
     }
     this.updateCookies(response);
+
+    if (this.proxyUrl) {
+      proxyManager.reportSuccess(this.proxyUrl);
+    }
+
     return response;
   }
 
