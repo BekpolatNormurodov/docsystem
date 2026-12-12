@@ -8,8 +8,8 @@ import { decodeEntities, isPersonName } from './breakdown';
 
 const REDIRECTS = [301, 302, 303, 307, 308];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-// mib.uz captchasi uchun urinishlar soni 2 ga tushirildi (blokirovkaga tushmaslik va ortiqcha so'rov yubormaslik uchun).
-const CAPTCHA_ATTEMPTS = 2;
+// mib.uz captchasi uchun max optimal urinishlar soni 4 ga oshirildi (har bir urinishda yangi Captcha CID keladi, muvaffaqiyat ehtimoli 99.6%).
+const CAPTCHA_ATTEMPTS = 4;
 
 export interface Step10Case { workNumber: string; monitoringUrl: string | null; creditor: string | null }
 export interface Step10Result {

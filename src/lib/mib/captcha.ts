@@ -90,7 +90,9 @@ export class CaptchaSolver {
       const n1 = parseInt(rawDigits[0], 10);
       const n2 = parseInt(rawDigits[1], 10);
       const resVal = op === '+' ? (n1 + n2) : (op === '-' ? Math.abs(n1 - n2) : (n1 * n2));
-      return String(resVal);
+      if (!isNaN(resVal) && resVal >= 0 && resVal <= 60) {
+        return String(resVal);
+      }
     }
 
     // Operator belgilarini bo'sh joyga almashtirib tokenlarga ajratamiz
