@@ -216,7 +216,7 @@ export class CaptchaSolver {
   async init(): Promise<void> {
     if (this.ready && this.worker) return;
     const langPath = LANG_PATH;
-    const lang = 'eng';
+    const lang = ['uzb_cyrl', 'rus', 'eng'];
 
     this.worker = await createWorker(lang, 1, { langPath, gzip: false, cachePath: os.tmpdir() } as never);
     this.ready = true;
