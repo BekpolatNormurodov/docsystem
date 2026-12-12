@@ -125,7 +125,7 @@ export class MibEngine {
       try {
         this.dispatcher = new ProxyAgent(nextProxy);
         const masked = formatProxyForLog(nextProxy);
-        this.log(`🔄 Proxy almashtirildi -> Yangi sticky IP: ${masked}`);
+        this.log(`↻ Proxy → ${masked}`);
       } catch (e: any) {
         this.log(`⚠️ Proksi agent update xato: ${e.message}`);
       }
@@ -370,7 +370,7 @@ export class MibEngine {
       await sleep(Math.floor(Math.random() * 400) + 800);
 
       const postBody = new URLSearchParams({ [`${formId}_hf_0`]: '', pinfl: pinfl.trim(), secure_code: String(secureCode).trim(), submit_button: '1' }).toString();
-      this.log(`[req] POST ${cleanAjaxUrl} (pinfl=${pinfl}, code=${secureCode})`);
+      const shortPath = cleanAjaxUrl.split('/').slice(-2).join('/');
       const t0 = Date.now();
       const postRes = await this.request(cleanAjaxUrl, {
         method: 'POST',
@@ -379,7 +379,8 @@ export class MibEngine {
       });
       const ajaxXml = await postRes.text();
       const elapsedMs = Date.now() - t0;
-      this.log(`[res] POST response status: ${postRes.status}, length: ${ajaxXml.length}, containsRedirect: ${ajaxXml.includes('<redirect>')}, time: ${elapsedMs}ms`);
+      const redir = ajaxXml.includes('<redirect>') ? ', redirect' : '';
+      this.log(`[http] POST …/${shortPath} · ${pinfl} → ${postRes.status} (${ajaxXml.length}B, ${elapsedMs}ms${redir})`);
       if (ajaxXml.includes('<!DOCTYPE') || ajaxXml.includes('<html') || ajaxXml.includes('Access Denied')) {
         this.log(`⚠️ MIB WAF Rate-Limit HTML qaytardi! Proksi (${formatProxyForLog(this.proxyUrl)}) almashtirilmoqda...`);
         if (this.proxyUrl) proxyManager.reportFailure(this.proxyUrl);
