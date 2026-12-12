@@ -237,8 +237,6 @@ export class CaptchaSolver {
     if (/(?:ўттиз|оттиз|уттиз|ottiz)/i.test(token)) return 30;
     if (/(?:йигирма|йигир|йиғир|йирирма|йирир|иирма|иирм|кабай|yigirma|yugurma|yigir|yug)/i.test(token)) return 20;
     if (/(?:ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб)/i.test(token)) return 10;
-    const d = token.match(/\d+/);
-    if (d) return parseInt(d[0], 10);
     return null;
   }
 
@@ -253,17 +251,6 @@ export class CaptchaSolver {
 
     let clean = text.replace(/[€]/g, 'e').replace(/[£]/g, 'e').replace(/[@]/g, 'a').toLowerCase()
       .replace(/[|="?~`_\r\n]/g, ' ').trim();
-
-    // Standalone raqamlar bo'lsa (masalan: "15 - 7" yoki "15 7")
-    const rawDigits = clean.match(/\b\d+\b/g);
-    if (rawDigits && rawDigits.length >= 2) {
-      const n1 = parseInt(rawDigits[0], 10);
-      const n2 = parseInt(rawDigits[1], 10);
-      const resVal = op === '+' ? (n1 + n2) : (op === '-' ? Math.abs(n1 - n2) : (n1 * n2));
-      if (!isNaN(resVal) && resVal >= 0 && resVal <= 100) {
-        return String(resVal);
-      }
-    }
 
     // Operator belgilarini bo'sh joyga almashtirib tokenlarga ajratamiz
     const cleanTokensText = clean.replace(/[-+*—–]/g, ' ');
