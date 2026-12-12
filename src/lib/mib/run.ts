@@ -689,11 +689,14 @@ export async function runMibReportJob(jobId: number): Promise<void> {
 
       if (!search.success) {
         const currentAttempts = (client.attempts ?? 0) + 1;
-        log(`↻ ${client.pinfl} · PENDING (urinish ${currentAttempts}) · ${search.message || 'qidiruv muvaffaqiyatsiz'}`);
+        const reason = search.message || 'qidiruv muvaffaqiyatsiz';
+        log(`↻ ${client.pinfl} · PENDING (urinish ${currentAttempts}) · ${reason}`);
         // 1-bosqich muvaffaqiyatsiz bo'lsa checkedAt=null qoladi (2-bosqichga soxta o'tmasin).
-        await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'PENDING', attempts: currentAttempts, checkedAt: null, error: search.message || 'Qayta uriniladi' } });
+        await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'PENDING', attempts: currentAttempts, checkedAt: client.checkedAt ?? null, error: reason.slice(0, 180) } });
 
-        if (engine.proxyUrl) {
+        // Faqat haqiqiy tarmoq/WAF/rate-limit xatosida proxy almashtiriladi (yaxshi sticky IP bekorga buzilmasin).
+        const isProxyOrWaf = /WAF|proxy|timeout|socket|network|429|403|502|503|rate|ECONNRESET|ETIMEDOUT/i.test(reason);
+        if (engine.proxyUrl && isProxyOrWaf) {
           engine.rotateProxy();
           try {
             await bootSession();
@@ -701,7 +704,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
             log(`⚠️ Yangi sessiyani boshlashda xato: ${e.message}`);
           }
         }
-        if (await tripBreaker(client.id, search.message || 'Qidiruv muvaffaqiyatsiz')) return true;
+        if (await tripBreaker(client.id, reason)) return true;
         await bump(); return true;
       }
       consecErrIds = []; // mib.uz to'g'ri javob berdi — ulanish joyida
@@ -814,14 +817,15 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     } catch (e) {
       const msg = (e as Error).message || String(e);
       log(`${client.pinfl} ✗ ${msg.slice(0, 160)}`);
-      // Texnik xatolik (masalan MIB WAF yoki proxy xatosi) bo'lsa mijoz FAILED qilinmaydi, qayta urinish uchun PENDING qilinadi
-      const isTransient = /WAF|proxy|timeout|socket|network|ECONNRESET|ETIMEDOUT|502|503/i.test(msg);
+      // Texnik xatolik (WAF, proxy, tarmoq, 502/503/429) bo'lsa mijoz FAILED qilinmaydi,
+      // PENDING holatida qoladi va checkedAt o'zgartirilmaydi (1-bosqichdagilar 2-bosqichga soxta o'tmasin).
+      const isTransient = /WAF|proxy|timeout|socket|network|ECONNRESET|ETIMEDOUT|429|502|503/i.test(msg);
       await prisma.mibClient.update({
         where: { id: client.id },
         data: {
           status: isTransient ? 'PENDING' : 'FAILED',
           error: msg.slice(0, 180),
-          checkedAt: new Date()
+          ...(isTransient ? {} : { checkedAt: new Date() }),
         }
       });
       // Sessiyani ALMASHTIRISHDAN OLDIN «uchishдаги» ishларни tugatamiz: ularning verify-formasi ESKI
