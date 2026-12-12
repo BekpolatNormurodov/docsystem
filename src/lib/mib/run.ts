@@ -618,13 +618,14 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   async function searchAndQueue(mode?: 'list' | 'detail'): Promise<boolean> {
     // Round-Robin Balansli Navbat: Avval umuman tekshirilmagan (attempts: 0),
     // so'ng eng uzoq kutgan mijozlar tartibida olinadi (bitta qiyin PINFLda tiqilib qolmaslik uchun).
-    const order = [{ attempts: 'asc' as const }, { checkedAt: 'asc' as const }, { id: 'asc' as const }];
+    const order = [{ checkedAt: 'asc' as const }, { attempts: 'asc' as const }, { id: 'asc' as const }];
     const client = mode === 'list'
       ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))
         ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order }))
       : mode === 'detail'
-        ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: { gt: 0 } }, orderBy: order }))
+        ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: { gt: 0, lte: 3 } }, orderBy: order }))
           ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'DONE', attempts: { lt: MAX_DETAIL_ATTEMPTS }, cases: { some: { isTargetFirm: true, detailFetchedAt: null, archivedAt: null } } }, orderBy: order }))
+          ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))
         : (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))
           ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order }));
     if (!client) return false;
@@ -656,7 +657,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         // Captcha yoki MIB xatosi bo'lsa — mijoz tashlab yuborilmaydi (FAILED bo'lib qolmaydi),
         // balki toza proksi IP bilan qayta urinish uchun PENDING holatida saqlanadi.
         log(`🔄 ${client.pinfl} qayta urinish uchun PENDING holatida saqlandi (urinish: ${currentAttempts})`);
-        await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'PENDING', attempts: currentAttempts, error: search.message || 'Captcha qayta uriniladi' } });
+        await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'PENDING', attempts: currentAttempts, checkedAt: new Date(), error: search.message || 'Captcha qayta uriniladi' } });
 
         if (engine.proxyUrl) {
           log(`🔄 ${client.pinfl} sessiya va Sticky Proxy IP yangilanmoqda...`);
