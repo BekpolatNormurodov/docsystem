@@ -616,14 +616,17 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   //   'detail' → detal kerak bo'lgan mijoz (SMS bilan): avval qayta navbatdagi, so'ng ro'yxati olingan-u
   //   bizniki ishi detalsiz turgan mijoz. mode berilmasa — oddiy rejim (navbatdagi keyingi mijoz).
   async function searchAndQueue(mode?: 'list' | 'detail'): Promise<boolean> {
-    const order = [{ attempts: 'asc' as const }, { id: 'asc' as const }];
+    // Round-Robin Balansli Navbat: Avval umuman tekshirilmagan (attempts: 0),
+    // so'ng eng uzoq kutgan mijozlar tartibida olinadi (bitta qiyin PINFLda tiqilib qolmaslik uchun).
+    const order = [{ attempts: 'asc' as const }, { checkedAt: 'asc' as const }, { id: 'asc' as const }];
     const client = mode === 'list'
-      ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: order }))
+      ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))
         ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order }))
       : mode === 'detail'
         ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: { gt: 0 } }, orderBy: order }))
           ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'DONE', attempts: { lt: MAX_DETAIL_ATTEMPTS }, cases: { some: { isTargetFirm: true, detailFetchedAt: null, archivedAt: null } } }, orderBy: order }))
-        : await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order });
+        : (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))
+          ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order });
     if (!client) return false;
     // Telefon raqami run davomida o'zgarishi mumkin (Sozlamalar). Har mijoz oldidan qayta o'qiymiz —
     // aks holda run ESKI raqamga SMS so'rab, hamma ish «SMS kelmadi» bo'lib qolardi (2026-09-30).
