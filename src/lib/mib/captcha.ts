@@ -359,31 +359,28 @@ export class CaptchaSolver {
     if (!isPng && !isBmp && !isJpg) return null;
     let calculated: string | null = null;
     try {
-      // Pass 1: Preprocessed Binarized 2x BMP image buffer (Optimal Threshold 165 with Wavy Line Filter)
-      const bmpBuffer165 = preprocessMibCaptchaToBmp(imageBuffer, 165);
-      if (bmpBuffer165 && bmpBuffer165 !== imageBuffer) {
-        for (const psm of ['8', '7', '13', '6', '11']) {
-          await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
-          const ret = await this.worker.recognize(bmpBuffer165);
-          const txt = ret.data?.text?.trim() || '';
-          if (process.env.DEBUG_CAPTCHA === 'true') {
-            console.log(`[captcha debug] Pass 1 (thresh 165, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
-          }
-          const ans = this.evaluateExpression(txt);
-          if (ans !== null) { calculated = ans; break; }
+      // Pass 1: Original raw image buffer (Ingichka yangi font va diakritik simvollarga mos 1-ustuvorlik)
+      for (const psm of ['6', '11', '8', '7', '13']) {
+        await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
+        const ret = await this.worker.recognize(imageBuffer);
+        const txt = ret.data?.text?.trim() || '';
+        if (process.env.DEBUG_CAPTCHA === 'true') {
+          console.log(`[captcha debug] Pass 1 (raw, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
         }
+        const ans = this.evaluateExpression(txt);
+        if (ans !== null) { calculated = ans; break; }
       }
 
-      // Pass 2: Preprocessed Binarized 2x BMP image buffer (Alternative Threshold 150)
+      // Pass 2: Higher Threshold 185 with Wavy Line Filter & 3x Enlarged BMP
       if (calculated === null) {
-        const bmpBuffer150 = preprocessMibCaptchaToBmp(imageBuffer, 150);
-        if (bmpBuffer150 && bmpBuffer150 !== imageBuffer) {
-          for (const psm of ['8', '7', '13', '6', '11']) {
+        const bmpBuffer185 = preprocessMibCaptchaToBmp(imageBuffer, 185, 3);
+        if (bmpBuffer185 && bmpBuffer185 !== imageBuffer) {
+          for (const psm of ['6', '11', '8', '7', '13']) {
             await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
-            const ret = await this.worker.recognize(bmpBuffer150);
+            const ret = await this.worker.recognize(bmpBuffer185);
             const txt = ret.data?.text?.trim() || '';
             if (process.env.DEBUG_CAPTCHA === 'true') {
-              console.log(`[captcha debug] Pass 2 (thresh 150, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
+              console.log(`[captcha debug] Pass 2 (thresh 185, scale 3, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
             }
             const ans = this.evaluateExpression(txt);
             if (ans !== null) { calculated = ans; break; }
@@ -391,16 +388,16 @@ export class CaptchaSolver {
         }
       }
 
-      // Pass 3: Preprocessed Binarized 2x BMP image buffer (Threshold 180)
+      // Pass 3: Threshold 165 with Wavy Line Filter
       if (calculated === null) {
-        const bmpBuffer180 = preprocessMibCaptchaToBmp(imageBuffer, 180);
-        if (bmpBuffer180 && bmpBuffer180 !== imageBuffer) {
-          for (const psm of ['8', '7', '13', '6', '11']) {
+        const bmpBuffer165 = preprocessMibCaptchaToBmp(imageBuffer, 165, 3);
+        if (bmpBuffer165 && bmpBuffer165 !== imageBuffer) {
+          for (const psm of ['6', '11', '8', '7', '13']) {
             await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
-            const ret = await this.worker.recognize(bmpBuffer180);
+            const ret = await this.worker.recognize(bmpBuffer165);
             const txt = ret.data?.text?.trim() || '';
             if (process.env.DEBUG_CAPTCHA === 'true') {
-              console.log(`[captcha debug] Pass 3 (thresh 180, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
+              console.log(`[captcha debug] Pass 3 (thresh 165, scale 3, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
             }
             const ans = this.evaluateExpression(txt);
             if (ans !== null) { calculated = ans; break; }
