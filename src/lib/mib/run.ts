@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { prisma } from '@/lib/db';
-import { MIB_ROOT } from './store';
+import { MIB_ROOT, mibReportDir } from './store';
 import { MibEngine, MibSmsNotRequested } from './engine';
 import { CaptchaSolver } from './captcha';
 import { resolveCreditor } from './companies';
@@ -143,6 +143,42 @@ export async function resumeMibRunsOnBoot(): Promise<void> {
 export async function getSavedSimStat(reportId: number): Promise<SavedRunStat | null> { return loadSimStat(reportId); }
 const RUN_INFO = new Map<number, MibRunInfo>();
 export const getMibRunInfo = (reportId: number): MibRunInfo | null => RUN_INFO.get(reportId) ?? null;
+
+// Worker ↔ Web umumiy runtime holati (diskdagi atomic snapshot: storage/mib-reports/<id>/runtime.json).
+const runtimePath = (reportId: number) => path.join(mibReportDir(reportId), 'runtime.json');
+let runtimeWriteAt = new Map<number, number>();
+function writeRuntimeSnapshot(reportId: number, force = false): void {
+  const now = Date.now();
+  if (!force && now - (runtimeWriteAt.get(reportId) ?? 0) < 1000) return;
+  runtimeWriteAt.set(reportId, now);
+  const p = runtimePath(reportId);
+  const tmp = `${p}.tmp.${process.pid}`;
+  const payload = JSON.stringify({
+    updatedAt: now,
+    run: RUN_INFO.get(reportId) ?? null,
+    halt: LAST_HALT.get(reportId) ?? null,
+  });
+  void fs.promises.mkdir(path.dirname(p), { recursive: true })
+    .then(() => fs.promises.writeFile(tmp, payload))
+    .then(() => fs.promises.rename(tmp, p))
+    .catch(() => {});
+}
+
+export async function readRuntimeSnapshot(reportId: number): Promise<{ run: MibRunInfo | null; halt: MibHalt | null; updatedAt: number | null }> {
+  try {
+    const raw = await fs.promises.readFile(runtimePath(reportId), 'utf8');
+    const data = JSON.parse(raw) as { updatedAt?: number; run?: MibRunInfo | null; halt?: MibHalt | null };
+    const updatedAt = typeof data.updatedAt === 'number' ? data.updatedAt : null;
+    const stale = !updatedAt || Date.now() - updatedAt > 90_000;
+    return {
+      run: stale ? null : (data.run ?? null),
+      halt: data.halt ?? null,
+      updatedAt,
+    };
+  } catch {
+    return { run: RUN_INFO.get(reportId) ?? null, halt: LAST_HALT.get(reportId) ?? null, updatedAt: null };
+  }
+}
 
 /**
  * BIZNIKI ishi detalsiz qolgan (SMS kelmagan yoki tasnifi keyin tuzatilgan) tekshirilgan mijozlarni qayta
@@ -394,6 +430,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     }
     const active = new Set(sims.map((x) => x.id));
     RUN_INFO.set(reportId, { startedAt: runStartedAt, since, perSim: perSimMode(), window: windowCap(), sims: [...simStat.values()].filter((x) => active.has(x.id)) });
+    writeRuntimeSnapshot(reportId);
     void persistStat();
   };
   publish();
@@ -853,6 +890,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     await persistStat(true).catch(() => {});
     await captcha.terminate().catch(() => {});
     RUN_INFO.delete(reportId);
+    writeRuntimeSnapshot(reportId, true);
     ACTIVE.delete(reportId);
   }
 }

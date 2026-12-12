@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAccess } from '@/lib/auth';
 import { getMibLogs, getMibLogsFromJournal, getMibLogsWithHistory } from '@/lib/mib/log-buffer';
-import { getMibRunInfo, getMibHalt, getSavedSimStat } from '@/lib/mib/run';
+import { readRuntimeSnapshot, getSavedSimStat } from '@/lib/mib/run';
 import { getMibConfig, parseSimSlot } from '@/lib/mib/config';
 
 export const runtime = 'nodejs';
@@ -25,17 +25,20 @@ export async function GET(req: NextRequest) {
   const logs = after ? await getMibLogsFromJournal(report, after, q, 400) : await getMibLogsWithHistory(report, 1500);
 
   const since = new Date(Date.now() - 60 * 60_000);
-  const [repRow, cfg, sms, statusRows, recent, saved, pendingNew, awaiting, oursTotal, oursDetailed] = await Promise.all([
+  const [repRow, runtime, cfg, sms, statusRows, recent, saved, pendingNew, awaiting, oursTotal, oursDetailed] = await Promise.all([
     prisma.mibReport.findUnique({ where: { id: report }, select: { autoRun: true } }).catch(() => null),
+    readRuntimeSnapshot(report),
     getMibConfig(),
     prisma.mibSms.findMany({ where: { createdAt: { gte: since } }, select: { sim: true, consumed: true, code: true, raw: true, createdAt: true }, orderBy: { id: 'desc' }, take: 3000 }).catch(() => []),
     prisma.mibClient.groupBy({ by: ['status'], where: { reportId: report }, _count: { _all: true } }).catch(() => []),
     // Tezlik: oxirgi 15 daqiqada tekshirilgan mijozlar (pauza/restart ham hisobga kiradi — haqiqiy sur'at).
     prisma.mibClient.count({ where: { reportId: report, status: { in: ['DONE', 'CLEAN'] }, checkedAt: { gte: new Date(Date.now() - 15 * 60_000) } } }).catch(() => 0),
     getSavedSimStat(report),
-    // 2 bosqich ko'rsatkichlari: ro'yxati hali olinmagan · detali kutilayotgan mijozlar · bizniki ishlar / detallisi
-    prisma.mibClient.count({ where: { reportId: report, status: { in: ['PENDING', 'RUNNING'] }, attempts: 0 } }).catch(() => 0),
-    prisma.mibClient.count({ where: { reportId: report, OR: [{ status: { in: ['PENDING', 'RUNNING'] }, attempts: { gt: 0 } }, { status: 'DONE', cases: { some: { isTargetFirm: true, detailFetchedAt: null, archivedAt: null } } }] } }).catch(() => 0),
+    // 2 bosqich ko'rsatkichlari:
+    // 1-bosqich (ro'yxat olinmagan): PENDING/RUNNING va checkedAt IS NULL (vaqtinchalik WAF/tarmoq xatosida attempts > 0 bo'lsa ham 1-bosqichda qoladi).
+    // 2-bosqich (detal kutilayotgan): ro'yxati olingan (checkedAt NOT NULL) va hali PENDING/RUNNING yoki detalsiz bizniki ishi bor.
+    prisma.mibClient.count({ where: { reportId: report, status: { in: ['PENDING', 'RUNNING'] }, checkedAt: null } }).catch(() => 0),
+    prisma.mibClient.count({ where: { reportId: report, OR: [{ status: { in: ['PENDING', 'RUNNING'] }, checkedAt: { not: null } }, { status: 'DONE', cases: { some: { isTargetFirm: true, detailFetchedAt: null, archivedAt: null } } }] } }).catch(() => 0),
     prisma.mibCase.count({ where: { client: { reportId: report }, isTargetFirm: true, archivedAt: null } }).catch(() => 0),
     prisma.mibCase.count({ where: { client: { reportId: report }, isTargetFirm: true, archivedAt: null, detailFetchedAt: { not: null } } }).catch(() => 0),
   ]);
@@ -58,12 +61,12 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     ...logs,
     monitor: {
-      active: !!repRow?.autoRun,
-      run: getMibRunInfo(report),
+      active: !!repRow?.autoRun || !!runtime.run,
+      run: runtime.run,
       saved, // run ishlamayotganda ko'rsatiladigan jamlangan SIM statistikasi
       progress: { total, checked, pending, failed: st.FAILED ?? 0, perMin, etaMin: perMin > 0 ? Math.round(pending / perMin) : null },
       phase: { twoPhase: cfg.twoPhase && cfg.deepDetail, pendingNew, awaiting, oursTotal, oursDetailed },
-      halt: getMibHalt(report),
+      halt: runtime.halt,
       sims: cfg.sims.map((x) => ({ id: x.id, label: x.label, phone: x.phone, state: x.state, slot: x.slot ?? null })),
       received: [...recv.values()],
     },
