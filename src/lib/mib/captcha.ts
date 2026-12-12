@@ -16,7 +16,7 @@ interface Ones { val: number; regex: RegExp }
 const ONES: Ones[] = [
   { val: 9, regex: /(?:^|\b)(?:т[ўоo]?[қкk]{2,}|ўшўқ|тоққиз|тоққ|туққиз|туққ|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm)(?:$|\b)/i },
   { val: 8, regex: /(?:^|\b)(?:саккиз|сакк|сакиз|sakkiz|cakkiz|cakk|cakkm)(?:$|\b)/i },
-  { val: 7, regex: /(?:^|\b)(?:[еэaа]тти|[еэaа]ти|аттис|зсатти|еттис|гетти|ettu|etti|yetti|ett|eTt|eTT)(?:$|\b)/i },
+  { val: 7, regex: /(?:^|\b|\s)(?:[еэaа]тти|[еэaа]ти|аттис|зсатти|еттис|гетти|ettu|etti|yetti|ett|eTt|eTT|реленетти|релен|еленетти)(?:$|\b|\s)/i },
   { val: 6, regex: /(?:^|\b)(?:олти|олты|олтu|бодти|бодт|olti|ontu|onTn)(?:$|\b)/i },
   { val: 5, regex: /(?:^|\b)(?:беш|бэш|бваш|бенги|бенг|бeш|6esh|besh|6ew)(?:$|\b)/i },
   { val: 4, regex: /(?:^|\b)(?:т[ўоo]рт|тўрт|турт|торт|to.?rt|tort|typt|topt)(?:$|\b)/i },
