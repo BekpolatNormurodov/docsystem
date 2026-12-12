@@ -152,7 +152,7 @@ export class MibEngine {
     return Array.from(this.cookies.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
   }
 
-  async request(url: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Response> {
+  async request(url: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {}, retryAttempt = 0): Promise<Response> {
     // Har bir individual HTTP so'rov (redirect, page fetch, ECDH, captcha, post) orasida tabiatiy micro-pauza (300ms - 700ms)
     await sleep(Math.floor(Math.random() * 400) + 300);
 
@@ -183,9 +183,16 @@ export class MibEngine {
         signal: ctrl.signal,
         dispatcher: this.dispatcher,
       }) as unknown as Response;
-    } catch (e) {
+    } catch (e: any) {
       if (this.proxyUrl) {
         proxyManager.reportFailure(this.proxyUrl);
+      }
+      const errMsg = e?.message || String(e);
+      const isProxyError = errMsg.includes('502') || errMsg.includes('Tunneling') || errMsg.includes('ProxyAgent') || errMsg.includes('ECONNRESET') || errMsg.includes('UND_ERR_ABORTED');
+      if (isProxyError && retryAttempt < 2) {
+        this.log(`⚠️ Proxy tarmoq xatosi (${this.proxyUrl?.replace(/:[^:@]+@/, ':***@')}): ${errMsg}. Yangi proksiga avto-otilmoqda...`);
+        this.rotateProxy();
+        return this.request(url, options, retryAttempt + 1);
       }
       if ((e as Error).name === 'AbortError') throw new Error(`mib.uz javob bermadi (timeout ${this.timeoutMs}ms): ${targetUrl}`);
       throw e;
