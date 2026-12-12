@@ -380,14 +380,14 @@ export class MibEngine {
       const redirectMatch = ajaxXml.match(/<redirect><!\[CDATA\[([^\]]+)\]\]><\/redirect>/i) || postRes.headers.get('ajax-location');
       const resultPath = (typeof redirectMatch === 'string' ? redirectMatch : redirectMatch?.[1]) || '';
       if (resultPath) {
-        this.log(`[captcha] MIB captcha javobini (${secureCode}) qabul qildi ✅`);
+        this.log(`[captcha] 1-bosqich (Qarzdorlik qidiruv) captcha javobini (${secureCode}) qabul qildi ✅`);
         const cleanResultPath = new URL(resultPath, `${this.baseUrl}/${baseUrl}`).href;
         const resultRes = await this.request(cleanResultPath);
         const resultHtml = await resultRes.text();
         return this.parseStep10Results(resultHtml, cleanResultPath, pinfl);
       }
       if (/қарздорлик[\s\S]{0,40}аниқланмади|qarzdorlik[\s\S]{0,40}aniqlanmadi/i.test(ajaxXml)) {
-        this.log(`[captcha] MIB captcha javobini (${secureCode}) qabul qildi ✅ (Qarzdorlik yo'q)`);
+        this.log(`[captcha] 1-bosqich (Qarzdorlik qidiruv) captcha javobini (${secureCode}) qabul qildi ✅ (Qarzdorlik yo'q)`);
         // MIBda qarzdorlik yo'q — toza (runner yozadi)
         return { success: true, pinfl, fio: '', totalDebt: '0', currentDebt: '0', cases: [], step10Url: '' };
       }
@@ -489,6 +489,10 @@ export class MibEngine {
           secureCode = await this.captchaSolver.solve(imgBuffer);
         } catch (e) { this.log(`${pinfl} · ${workNumber} ✗ captcha: ${(e as Error).message}`); }
       }
+
+      if (secureCode) {
+        this.log(`[captcha] 2-bosqich (Monitoring SMS) OCR nomzod javob hisobladi -> ${secureCode} (MIBga yuborilmoqda...)`);
+      }
       if (!secureCode) {
         if (attempt % 5 === 0) this.log(`${pinfl} · ${workNumber} · captcha qiyin (${attempt}/${CAPTCHA_ATTEMPTS})`);
         const linkId = (formHtml.match(/<a class="captcha[^"]*" id="([^"]+)"/i) || [])[1] || 'id1d';
@@ -516,6 +520,7 @@ export class MibEngine {
       });
       const location = postRes.headers.get('location');
       if (location || [301, 302, 303].includes(postRes.status)) {
+        this.log(`[captcha] 2-bosqich (Monitoring SMS) captcha javobini (${secureCode}) qabul qildi ✅`);
         const step16Url = new URL(location || '', formActionUrl).href;
         const step16Res = await this.request(step16Url);
         const step16Html = await step16Res.text();
@@ -542,6 +547,7 @@ export class MibEngine {
         return { success: true, step16Url, verifyFormAction };
       }
       const errHtml = await postRes.text();
+      this.log(`[captcha] 2-bosqich (Monitoring SMS) captcha javobi (${secureCode}) MIB tomonidan rad etildi ✗ (Attempt ${attempt}/${CAPTCHA_ATTEMPTS})`);
       const newAction = errHtml.match(/<form[^>]*action="([^"]*)"/i);
       if (newAction && newAction[1]) {
         formActionUrl = new URL(newAction[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
