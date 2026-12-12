@@ -15,10 +15,10 @@ const LANG_PATH = process.env.MIB_TESSDATA_PATH || path.join(process.cwd(), 'tes
 interface Ones { val: number; regex: RegExp }
 const ONES: Ones[] = [
   { val: 9, regex: /(?:^|\b)(?:т[ўоo]?[қкk]{2,}|ўшўқ|тоққиз|тоққ|туққиз|туққ|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm)(?:$|\b)/i },
-  { val: 8, regex: /(?:^|\b)(?:саккиз|сакк|сакиз|sakkiz|cakkiz|cakk|cakkm)(?:$|\b)/i },
+  { val: 8, regex: /(?:^|\b|\s)(?:саккиз|аккиз|акки|сакк|сакиз|sakkiz|cakkiz|cakk|cakkm)(?:$|\b|\s)/i },
   { val: 7, regex: /(?:^|\b|\s)(?:[еэaа]тти|[еэaа]ти|аттис|зсатти|еттис|гетти|ettu|etti|yetti|ett|eTt|eTT|реленетти|релен|еленетти)(?:$|\b|\s)/i },
   { val: 6, regex: /(?:^|\b)(?:олти|олты|олтu|бодти|бодт|olti|ontu|onTn)(?:$|\b)/i },
-  { val: 5, regex: /(?:^|\b)(?:беш|бэш|бваш|бенги|бенг|бeш|6esh|besh|6ew)(?:$|\b)/i },
+  { val: 5, regex: /(?:^|\b|\s)(?:беш|бэш|бeш|в5|бваш|бенги|бенг|6esh|besh|6ew)(?:$|\b|\s)/i },
   { val: 4, regex: /(?:^|\b)(?:т[ўоo]рт|тўрт|турт|торт|to.?rt|tort|typt|topt)(?:$|\b)/i },
   { val: 3, regex: /(?:^|\b)(?:уч|y4|uy|uch|yч|yu|учч|у4)(?:$|\b)/i },
   { val: 2, regex: /(?:^|\b)(?:икки|ики|мики|инник|инникс|ўрикки|урикки|вкки|иккu|ukk|ikk|mkk)(?:$|\b)/i },
