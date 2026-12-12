@@ -24,6 +24,111 @@ const ONES: Ones[] = [
   { val: 1, regex: /(?:бир|оир|вир|вup|6up|6mp|bir)/i },
 ];
 
+function paethPredictor(a: number, b: number, c: number): number {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
+export function preprocessMibCaptchaToBmp(buf: Buffer): Buffer {
+  if (!buf || buf.length < 54 || buf[0] !== 0x89 || buf[1] !== 0x50) return buf;
+  try {
+    const width = buf.readUInt32BE(16);
+    const height = buf.readUInt32BE(20);
+    const bitDepth = buf[24];
+    const colorType = buf[25];
+
+    let pos = 8;
+    const idatChunks: Buffer[] = [];
+    while (pos < buf.length) {
+      const len = buf.readUInt32BE(pos);
+      const type = buf.toString('ascii', pos + 4, pos + 8);
+      if (type === 'IDAT') {
+        idatChunks.push(buf.subarray(pos + 8, pos + 8 + len));
+      }
+      pos += 12 + len;
+    }
+    const decompressed = zlib.inflateSync(Buffer.concat(idatChunks));
+
+    const bpp = colorType === 6 ? 4 : (colorType === 2 ? 3 : (colorType === 0 ? 1 : 3));
+    const stride = width * bpp;
+    const rowLen = 1 + stride;
+
+    const rawPixels = Buffer.alloc(height * stride);
+
+    for (let y = 0; y < height; y++) {
+      const filter = decompressed[y * rowLen];
+      const rowIn = y * rowLen + 1;
+      const rowOut = y * stride;
+      const prevOut = (y - 1) * stride;
+
+      for (let x = 0; x < stride; x++) {
+        const curr = decompressed[rowIn + x];
+        const left = x >= bpp ? rawPixels[rowOut + x - bpp] : 0;
+        const up = y > 0 ? rawPixels[prevOut + x] : 0;
+        const upLeft = (y > 0 && x >= bpp) ? rawPixels[prevOut + x - bpp] : 0;
+
+        let val = curr;
+        if (filter === 1) val = (curr + left) & 0xff;
+        else if (filter === 2) val = (curr + up) & 0xff;
+        else if (filter === 3) val = (curr + Math.floor((left + up) / 2)) & 0xff;
+        else if (filter === 4) val = (curr + paethPredictor(left, up, upLeft)) & 0xff;
+
+        rawPixels[rowOut + x] = val;
+      }
+    }
+
+    const scale = 2;
+    const outW = width * scale;
+    const outH = height * scale;
+    const rowSize = Math.floor((outW * 3 + 3) / 4) * 4;
+    const pixelArraySize = rowSize * outH;
+    const fileSize = 54 + pixelArraySize;
+
+    const bmp = Buffer.alloc(fileSize);
+    bmp.write('BM', 0);
+    bmp.writeUInt32LE(fileSize, 2);
+    bmp.writeUInt32LE(54, 10);
+    bmp.writeUInt32LE(40, 14);
+    bmp.writeInt32LE(outW, 18);
+    bmp.writeInt32LE(-outH, 22);
+    bmp.writeUInt16LE(1, 26);
+    bmp.writeUInt16LE(24, 28);
+    bmp.writeUInt32LE(pixelArraySize, 34);
+
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = (y * width + x) * bpp;
+        const r = rawPixels[idx];
+        const g = rawPixels[idx + 1];
+        const b = rawPixels[idx + 2];
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+
+        const isText = lum < 170;
+        const v = isText ? 0 : 255;
+
+        for (let sy = 0; sy < scale; sy++) {
+          const outY = y * scale + sy;
+          const rowStart = 54 + outY * rowSize;
+          for (let sx = 0; sx < scale; sx++) {
+            const outX = (x * scale + sx) * 3;
+            bmp[rowStart + outX] = v;
+            bmp[rowStart + outX + 1] = v;
+            bmp[rowStart + outX + 2] = v;
+          }
+        }
+      }
+    }
+    return bmp;
+  } catch {
+    return buf;
+  }
+}
+
 export class CaptchaSolver {
   private worker: Worker | null = null;
   private ready = false;
@@ -161,12 +266,27 @@ export class CaptchaSolver {
     if (!this.worker || !imageBuffer || imageBuffer.length === 0) return null;
     let calculated: string | null = null;
     try {
+      // Pass 1: Original image buffer
       for (const psm of ['7', '8', '6', '13', '11']) {
         await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
         const ret = await this.worker.recognize(imageBuffer);
         const txt = ret.data?.text?.trim() || '';
         const ans = this.evaluateExpression(txt);
         if (ans !== null) { calculated = ans; break; }
+      }
+
+      // Pass 2: Preprocessed Binarized 2x BMP image buffer
+      if (calculated === null) {
+        const bmpBuffer = preprocessMibCaptchaToBmp(imageBuffer);
+        if (bmpBuffer && bmpBuffer !== imageBuffer) {
+          for (const psm of ['7', '8', '6', '13', '11']) {
+            await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
+            const ret = await this.worker.recognize(bmpBuffer);
+            const txt = ret.data?.text?.trim() || '';
+            const ans = this.evaluateExpression(txt);
+            if (ans !== null) { calculated = ans; break; }
+          }
+        }
       }
     } catch (err) {
       console.error('[CaptchaSolver] Error processing image buffer:', err);
