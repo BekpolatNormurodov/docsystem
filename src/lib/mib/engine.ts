@@ -262,7 +262,7 @@ export class MibEngine {
 
   async searchDebtsByPinfl(pinfl: string, debtPageHtml: string): Promise<Step10Result> {
     const baseMatch = debtPageHtml.match(/Wicket\.Ajax\.baseUrl="([^"]*)";/);
-    const baseUrl = baseMatch ? baseMatch[1]! : '';
+    let baseUrl = baseMatch ? baseMatch[1]! : '';
     
     // Exact PINFL tab container check (div id="tab_pinfl")
     const tabPinflBlockMatch = debtPageHtml.match(/<div[^>]*id="tab_pinfl"[\s\S]*?<form[^>]*>[\s\S]*?<\/form>/i);
@@ -466,7 +466,7 @@ export class MibEngine {
       html = await res.text();
     }
     const baseMatch = html.match(/Wicket\.Ajax\.baseUrl="([^"]*)";/);
-    const baseUrl = baseMatch ? baseMatch[1]! : '';
+    let baseUrl = baseMatch ? baseMatch[1]! : '';
     const digits = phone.replace(/\D/g, '');
     const cleanDigits = digits.startsWith('998') ? digits.substring(3) : digits;
     const formattedPhone = `(${cleanDigits.substring(0, 2)}) ${cleanDigits.substring(2, 5)} ${cleanDigits.substring(5, 7)} ${cleanDigits.substring(7, 9)}`;
