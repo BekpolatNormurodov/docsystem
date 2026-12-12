@@ -314,6 +314,10 @@ export class CaptchaSolver {
   async solve(imageBuffer: Buffer): Promise<string | null> {
     if (!this.ready) await this.init();
     if (!this.worker || !imageBuffer || imageBuffer.length === 0) return null;
+    const isPng = imageBuffer.length >= 4 && imageBuffer[0] === 0x89 && imageBuffer[1] === 0x50 && imageBuffer[2] === 0x4E && imageBuffer[3] === 0x47;
+    const isBmp = imageBuffer.length >= 2 && imageBuffer[0] === 0x42 && imageBuffer[1] === 0x4D;
+    const isJpg = imageBuffer.length >= 3 && imageBuffer[0] === 0xFF && imageBuffer[1] === 0xD8 && imageBuffer[2] === 0xFF;
+    if (!isPng && !isBmp && !isJpg) return null;
     let calculated: string | null = null;
     try {
       // Pass 1: Original image buffer

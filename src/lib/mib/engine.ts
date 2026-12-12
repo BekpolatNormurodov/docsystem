@@ -483,7 +483,9 @@ export class MibEngine {
     }
 
     let currentCaptchaImg: string | null = null;
-    const captchaMatch = formHtml.match(/<img[^>]*alt="Защитный код"[^>]*src="([^"]+)"/i) || formHtml.match(/<img[^>]*src="([^"]+)"/i);
+    const captchaMatch = formHtml.match(/<img[^>]*alt="Защитный код"[^>]*src="([^"]+)"/i)
+      || formHtml.match(/<img[^>]*src="([^"]*antiCache=[^"]*)"/i)
+      || formHtml.match(/<img[^>]*src="([^"]*captcha[^"]*)"/i);
     if (captchaMatch) currentCaptchaImg = new URL(captchaMatch[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
 
     for (let attempt = 1; attempt <= CAPTCHA_ATTEMPTS; attempt++) {
@@ -578,7 +580,9 @@ export class MibEngine {
       }
       const newCid = errHtml.match(/data-sc-captcha="([^"]+)"/i);
       if (newCid) currentCaptchaCid = newCid[1]!;
-      const newImg = errHtml.match(/<form[^>]*id="pinfl_form"[\s\S]*?<img[^>]*src="([^"]+)"/i) || errHtml.match(/src="([^"]*antiCache=[^"]*)"/i);
+      const newImg = errHtml.match(/<img[^>]*alt="Защитный код"[^>]*src="([^"]+)"/i)
+        || errHtml.match(/src="([^"]*antiCache=[^"]*)"/i)
+        || errHtml.match(/src="([^"]*captcha[^"]*)"/i);
       if (newImg) currentCaptchaImg = new URL(newImg[1]!.replace(/&amp;/g, '&'), formActionUrl).href;
       await sleep(1000);
     }
