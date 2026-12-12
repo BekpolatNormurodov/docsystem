@@ -642,9 +642,8 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     }
     const attemptNo = (client.attempts ?? 0) + 1;
     // 2 BOSQICH (Sozlamalar): mijoz BIRINCHI marta tekshirilayotganda faqat ishlar RO'YXATI olinadi (SMS'siz).
-    // Navbat `attempts asc` tartibida — avval hamma yangi mijozlar ro'yxati yig'iladi; navbat tugagach
-    // requeueMissingDetail ularni qaytaradi va ikkinchi o'tishda (attempts ≥ 1) detal SMS bilan tortiladi.
-    const listOnly = cfg.deepDetail && sims.length > 0 && (mode === 'list' || (mode === undefined && cfg.twoPhase && (client.attempts ?? 0) === 0));
+    // Detail rejimida (mode === 'detail') esa listOnly majburan FALSE bo'ladi, aks holda SMS yuborish o'rniga mijoz darhol DONE bo'lib chiqib ketardi.
+    const listOnly = mode === 'detail' ? false : (cfg.deepDetail && sims.length > 0 && (mode === 'list' || (mode === undefined && cfg.twoPhase && (client.attempts ?? 0) === 0)));
     // mijoz qidirilmoqda
     await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'RUNNING', attempts: { increment: 1 } } });
     try {

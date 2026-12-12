@@ -19,12 +19,12 @@ const B_END = '(?:$|\\s|[^а-яА-Яўқғҳa-zA-Z0-9])';
 const ONES: Ones[] = [
   { val: 9, regex: new RegExp(`${B_START}(?:т[ўоo]?ққ?[инuй]?з?|туққ|тоққ|тўқсон|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm)${B_END}`, 'i') },
   { val: 8, regex: new RegExp(`${B_START}(?:[сc]?акк?[инuй]?з?|саксон|сисий|sakkiz|cakkiz|cakk|cakkm|carkns|carkis|taggns|taggis|takkins|sakkins|cakkns|arru|arrue|carru)${B_END}`, 'i') },
-  { val: 7, regex: new RegExp(`${B_START}(?:[еэaа]?тт?[инuй]?с?|етмиш|ettu|etti|yetti|ett|eTt|eTT|etta|vuetta|uetta|реленетти|релен|еленетти|rb|pb|r6|tb|et|ltte|ltti|ltii|ltt|itte|ete|eTE|yete|yiet|yietmd)${B_END}`, 'i') },
+  { val: 7, regex: new RegExp(`${B_START}(?:[еэaа]?тт[инuй]?с?|етмиш|ettu|etti|yetti|ett|eTt|eTT|etta|vuetta|uetta|реленетти|релен|еленетти|rb|pb|r6|tb|et|ltte|ltti|ltii|ltt|itte|ete|eTE|yete|yiet|yietmd)${B_END}`, 'i') },
   { val: 6, regex: new RegExp(`${B_START}(?:олт[инuй]?|олты|олтмиш|бодти|бодт|olti|ontu|onTn|ofit|ofity|ofitys|sify|ofty|ofti|otli)${B_END}`, 'i') },
   { val: 5, regex: new RegExp(`${B_START}(?:б[еэe]ш|bey|еллик|эллик|в5|бваш|бенги|бенг|6esh|besh|6ew)${B_END}`, 'i') },
   { val: 4, regex: new RegExp(`${B_START}(?:б[ўо]?р|т[ўоoy]?рт|турт|торт|tyra|қирқ|кирк|вўр|вўрт|нвўр|нвўри|to.?rt|tort|typt|topt)${B_END}`, 'i') },
   { val: 3, regex: new RegExp(`${B_START}(?:уч|ўттиз|оттиз|у4|y4|uy|uch|yч|yu|учч|yg|yc|yq|yr|yha|yga)${B_END}`, 'i') },
-  { val: 2, regex: new RegExp(`${B_START}(?:[инuйaа][аaкk]{2,}[инuй]?|[инuй]?кк?[инuй]?|йигирма|йигир|ўлгирма|мики|[инuй]нн[инuй]к|[инuй]нн[инuй]кс|ўрикки|урикки|вкки|[инuй]ккu|ukk|ikk|mkk)${B_END}`, 'i') },
+  { val: 2, regex: new RegExp(`${B_START}(?:[инuйaа][аaкk]{2,}[инuй]?|[инuй]?кк[инuй]?|йигирма|йигир|ўлгирма|мики|[инuй]нн[инuй]к|[инuй]нн[инuй]кс|ўрикки|урикки|вкки|[инuй]ккu|ukk|ikk|mkk)${B_END}`, 'i') },
   { val: 1, regex: new RegExp(`${B_START}(?:б[инuй]?р|би|bis|ўн|ун|он|оир|вир|вup|бuр|бирт|6up|6mp|bir|pup|bup|ghlt|glt|gip|bip|ghp|bhp)${B_END}`, 'i') },
 ];
 
