@@ -23,7 +23,7 @@ const ONES: Ones[] = [
   { val: 6, regex: new RegExp(`${B_START}(?:олт[инuй]?|олты|олтмиш|бодти|бодт|olti|ontu|onTn|ofit|ofity|ofitys|sify|ofty|ofti|otli)${B_END}`, 'i') },
   { val: 5, regex: new RegExp(`${B_START}(?:б[еэe]ш|bey|беи|бане|еллик|эллик|в5|бваш|бенги|бенг|6esh|besh|6ew)${B_END}`, 'i') },
   { val: 4, regex: new RegExp(`${B_START}(?:б[ўо]?р|т[ўоoy]?рт|турт|торт|tyra|қирқ|кирк|вўр|вўрт|нвўр|нвўри|to.?rt|tort|typt|topt)${B_END}`, 'i') },
-  { val: 3, regex: new RegExp(`${B_START}(?:уч|ўттиз|оттиз|у4|y4|uy|uch|yч|yu|учч|yg|yc|yq|yr|yha|yga)${B_END}`, 'i') },
+  { val: 3, regex: new RegExp(`${B_START}(?:уч|ўттиз|оттиз|у4|y4|uy|uch|yч|yu|уз|учч|yg|yc|yq|yr|yha|yga)${B_END}`, 'i') },
   { val: 2, regex: new RegExp(`${B_START}(?:[инuйaаг][аaкkб]{1,2}[кk][инuй]?|[инuйaаг][аaкkб]{2,}[инuй]?|[инuй]?кк[инuй]?|ўлгирма|мики|гибки|уикеи|[инuй]нн[инuй]к|[инuй]нн[инuй]кс|ўрикки|урикки|вкки|[инuй]ккu|ukk|ikk|mkk)${B_END}`, 'i') },
   { val: 1, regex: new RegExp(`${B_START}(?:б[инuй]?р|би|bis|bhc|pae|оир|вир|вр|ўр|5ир|вup|бuр|бирт|6up|6mp|bir|pup|bup|ghlt|glt|gip|bip|ghp|bhp)${B_END}`, 'i') },
 ];
@@ -209,6 +209,43 @@ export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 175, scale = 
   }
 }
 
+export function cropBmpHalf(bmp: Buffer, part: 'top' | 'bottom'): Buffer {
+  try {
+    if (!bmp || bmp.length < 54 || bmp[0] !== 0x42 || bmp[1] !== 0x4D) return bmp;
+    const width = bmp.readUInt32LE(18);
+    const height = Math.abs(bmp.readInt32LE(22));
+    const rowSize = Math.floor((width * 3 + 3) / 4) * 4;
+    const pixelOffset = bmp.readUInt32LE(10);
+
+    const halfH = Math.floor(height / 2);
+    const outRowSize = Math.floor((width * 3 + 3) / 4) * 4;
+    const outPixelArraySize = outRowSize * halfH;
+    const outFileSize = 54 + outPixelArraySize;
+
+    const out = Buffer.alloc(outFileSize);
+    out.write('BM', 0);
+    out.writeUInt32LE(outFileSize, 2);
+    out.writeUInt32LE(54, 10);
+    out.writeUInt32LE(40, 14);
+    out.writeInt32LE(width, 18);
+    out.writeInt32LE(-halfH, 22);
+    out.writeUInt16LE(1, 26);
+    out.writeUInt16LE(24, 28);
+    out.writeUInt32LE(outPixelArraySize, 34);
+
+    const yStart = part === 'top' ? 0 : halfH;
+    for (let i = 0; i < halfH; i++) {
+      const srcY = yStart + i;
+      const srcRow = pixelOffset + srcY * rowSize;
+      const dstRow = 54 + i * outRowSize;
+      bmp.copy(out, dstRow, srcRow, srcRow + width * 3);
+    }
+    return out;
+  } catch {
+    return bmp;
+  }
+}
+
 export class CaptchaSolver {
   private worker: Worker | null = null;
   private ready = false;
@@ -247,7 +284,7 @@ export class CaptchaSolver {
         if (/(?:елл[инu]к|элл[инu]к|эл[инu]к|ел[инu]к|ellik)/i.test(token)) return 50 + one.val;
         if (/(?:қирқ|к[инu]рқ|кырк|qirq|kirk)/i.test(token)) return 40 + one.val;
         if (/(?:ўтт[инu]з|отт[инu]з|утт[инu]з|уту|ottiz)/i.test(token)) return 30 + one.val;
-        if (/(?:[йнр][инuй][гвн][инuй]?[рмё][мае]|й[инuй]г[инuй]рма|р[инuй]г[инuй]рма|[инuй]нг[инuй]рма|й[инuй]г[инuй]р|р[инuй]г[инuй]р|й[инuй]ғир|й[инuй]р[инuй]рма|р[инuй]р[инuй]рма|[инuй][инuй]рма|yigirma|yugurma)/i.test(token)) return 20 + one.val;
+        if (/(?:[aа]{1,2}r[nм][eе]|[йнр][инuй][гвн][инuй]?[рмё][мае]|й[инuй]г[инuй]рма|р[инuй]г[инuй]рма|[инuй]нг[инuй]рма|й[инuй]г[инuй]р|р[инuй]г[инuй]р|й[инuй]ғир|й[инuй]р[инuй]рма|р[инuй]р[инuй]рма|[инuй][инuй]рма|yigirma|yugurma)/i.test(token)) return 20 + one.val;
         if (/(?:ўн|он|ун|унге|ўнге|on|yn|yh|yн|vh|ўне|ўнеб|ўнеби|yr|vu|vn|yi)/i.test(token)) return 10 + one.val;
         return one.val;
       }
@@ -259,7 +296,7 @@ export class CaptchaSolver {
     if (/(?:елл[инu]к|элл[инu]к|эл[инu]к|ел[инu]к|ellik)/i.test(token)) return 50;
     if (/(?:қирқ|к[инu]рқ|кырк|qirq|kirk)/i.test(token)) return 40;
     if (/(?:ўтт[инu]з|отт[инu]з|утт[инu]з|уту|ottiz)/i.test(token)) return 30;
-    if (/(?:[йнр][инuй][гвн][инuй]?[рмё][мае]|й[инuй]г[инuй]рма|р[инuй]г[инuй]рма|[инuй]нг[инuй]рма|й[инuй]г[инuй]р|р[инuй]г[инuй]р|й[инuй]ғир|й[инuй]р[инuй]рма|р[инuй]р[инuй]рма|[инuй][инuй]рма|yigirma|yugurma)/i.test(token)) return 20;
+    if (/(?:[aа]{1,2}r[nм][eе]|[йнр][инuй][гвн][инuй]?[рмё][мае]|й[инuй]г[инuй]рма|р[инuй]г[инuй]рма|[инuй]нг[инuй]рма|й[инuй]г[инuй]р|р[инuй]г[инuй]р|й[инuй]ғир|й[инuй]р[инuй]рма|р[инuй]р[инuй]рма|[инuй][инuй]рма|yigirma|yugurma)/i.test(token)) return 20;
     if (/(?:ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб|yr|vu|vn|yi)/i.test(token)) return 10;
     return null;
   }
@@ -292,7 +329,7 @@ export class CaptchaSolver {
       if (/(?:еллик|эллик|элик|елик|ellik)/i.test(t)) return 50;
       if (/(?:қирқ|кирк|кырк|qirq|kirk)/i.test(t)) return 40;
       if (/(?:ўттиз|оттиз|уттиз|уту|ottiz)/i.test(t)) return 30;
-      if (/(?:[йнр][инuй][гвн][инuй]?[рмё][мае]|йигирма|йигир|йиғир|йирирма|иирма|yigirma|yugurma)/i.test(t)) return 20;
+      if (/(?:[aа]{1,2}r[nм][eе]|[йнр][инuй][гвн][инuй]?[рмё][мае]|йигирма|йигир|йиғир|йирирма|иирма|yigirma|yugurma)/i.test(t)) return 20;
       return 10;
     };
 
@@ -304,7 +341,7 @@ export class CaptchaSolver {
         continue;
       }
 
-      const isTens = new RegExp(`${B_START}(?:[йнр][инuй][гвн][инuй]?[рмё][мае]|ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб|эрn|эрн|yr|vu|vn|yi|й[инuй]г[инuй]рма|р[инuй]г[инuй]рма|[инuй]нг[инuй]рма|й[инuй]г[инuй]р|р[инuй]г[инuй]р|й[инuй]ғир|й[инuй]р[инuй]рма|[инuй][инuй]рма|yigirma|yugurma|ўтт[инuй]з|отт[инuй]з|утт[инuй]з|ottiz|қирқ|к[инuй]рқ|кырк|qirq|kirk|елл[инuй]к|элл[инuй]к|эл[инuй]к|ел[инuй]к|ellik|олтм[инuй]ш|олтмыш|алтм[инuй]ш|oltmish|етм[инuй]ш|етмыш|этм[инuй]ш|yetmish|саксон|саксан|sakson|тўқсон|токсон|туқсон|toqson)${B_END}`, 'i').test(token);
+      const isTens = new RegExp(`${B_START}(?:[aа]{1,2}r[nм][eе]|[йнр][инuй][гвн][инuй]?[рмё][мае]|ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб|эрn|эрн|yr|vu|vn|yi|й[инuй]г[инuй]рма|р[инuй]г[инuй]рма|[инuй]нг[инuй]рма|й[инuй]г[инuй]р|р[инuй]г[инuй]р|й[инuй]ғир|й[инuй]р[инuй]рма|[инuй][инuй]рма|yigirma|yugurma|ўтт[инuй]з|отт[инuй]з|утт[инuй]з|ottiz|қирқ|к[инuй]рқ|кырк|qirq|kirk|елл[инuй]к|элл[инuй]к|эл[инuй]к|ел[инuй]к|ellik|олтм[инuй]ш|олтмыш|алтм[инuй]ш|oltmish|етм[инuй]ш|етмыш|этм[инuй]ш|yetmish|саксон|саксан|sakson|тўқсон|токсон|туқсон|toqson)${B_END}`, 'i').test(token);
       const tensVal = getTensValue(token);
 
       if (isTens) {
@@ -412,6 +449,25 @@ export class CaptchaSolver {
               console.log(`[captcha debug] Pass 2 (thresh 175, scale 3, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
             }
             const ans = this.evaluateExpression(txt);
+            if (ans !== null) { calculated = ans; break; }
+          }
+        }
+      }
+
+      // Pass 2.5: Ikki qatorli (2-Line Vertical Split) captchalar uchun yuqori va pastki qatorlarni alohida o'qish
+      if (calculated === null) {
+        const bmp175 = preprocessMibCaptchaToBmp(imageBuffer, 175, 3);
+        if (bmp175 && bmp175 !== imageBuffer) {
+          const topCrop = cropBmpHalf(bmp175, 'top');
+          const botCrop = cropBmpHalf(bmp175, 'bottom');
+          for (const psm of ['8', '13', '7', '6']) {
+            await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
+            const rTop = await this.worker.recognize(topCrop);
+            const rBot = await this.worker.recognize(botCrop);
+            const tTop = rTop.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
+            const tBot = rBot.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
+            const combined = `${tTop} ${tBot}`.trim();
+            const ans = this.evaluateExpression(combined);
             if (ans !== null) { calculated = ans; break; }
           }
         }
