@@ -359,28 +359,31 @@ export class CaptchaSolver {
     if (!isPng && !isBmp && !isJpg) return null;
     let calculated: string | null = null;
     try {
-      // Pass 1: Original raw image buffer (Ingichka yangi font va diakritik simvollarga mos 1-ustuvorlik)
-      for (const psm of ['6', '11', '8', '7', '13']) {
-        await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
-        const ret = await this.worker.recognize(imageBuffer);
-        const txt = ret.data?.text?.trim() || '';
-        if (process.env.DEBUG_CAPTCHA === 'true') {
-          console.log(`[captcha debug] Pass 1 (raw, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
+      // Pass 1: Preprocessed Binarized 3x BMP (Optimal Threshold 175 with Wavy Line Filter)
+      const bmpBuffer175 = preprocessMibCaptchaToBmp(imageBuffer, 175, 3);
+      if (bmpBuffer175 && bmpBuffer175 !== imageBuffer) {
+        for (const psm of ['6', '11', '8', '7', '13']) {
+          await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
+          const ret = await this.worker.recognize(bmpBuffer175);
+          const txt = ret.data?.text?.trim() || '';
+          if (process.env.DEBUG_CAPTCHA === 'true') {
+            console.log(`[captcha debug] Pass 1 (thresh 175, scale 3, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
+          }
+          const ans = this.evaluateExpression(txt);
+          if (ans !== null) { calculated = ans; break; }
         }
-        const ans = this.evaluateExpression(txt);
-        if (ans !== null) { calculated = ans; break; }
       }
 
-      // Pass 2: Higher Threshold 185 with Wavy Line Filter & 3x Enlarged BMP
+      // Pass 2: Preprocessed Binarized 3x BMP (Alternative Threshold 160)
       if (calculated === null) {
-        const bmpBuffer185 = preprocessMibCaptchaToBmp(imageBuffer, 185, 3);
-        if (bmpBuffer185 && bmpBuffer185 !== imageBuffer) {
+        const bmpBuffer160 = preprocessMibCaptchaToBmp(imageBuffer, 160, 3);
+        if (bmpBuffer160 && bmpBuffer160 !== imageBuffer) {
           for (const psm of ['6', '11', '8', '7', '13']) {
             await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
-            const ret = await this.worker.recognize(bmpBuffer185);
+            const ret = await this.worker.recognize(bmpBuffer160);
             const txt = ret.data?.text?.trim() || '';
             if (process.env.DEBUG_CAPTCHA === 'true') {
-              console.log(`[captcha debug] Pass 2 (thresh 185, scale 3, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
+              console.log(`[captcha debug] Pass 2 (thresh 160, scale 3, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
             }
             const ans = this.evaluateExpression(txt);
             if (ans !== null) { calculated = ans; break; }
@@ -388,20 +391,17 @@ export class CaptchaSolver {
         }
       }
 
-      // Pass 3: Threshold 165 with Wavy Line Filter
+      // Pass 3: Fallback - Original raw image buffer
       if (calculated === null) {
-        const bmpBuffer165 = preprocessMibCaptchaToBmp(imageBuffer, 165, 3);
-        if (bmpBuffer165 && bmpBuffer165 !== imageBuffer) {
-          for (const psm of ['6', '11', '8', '7', '13']) {
-            await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
-            const ret = await this.worker.recognize(bmpBuffer165);
-            const txt = ret.data?.text?.trim() || '';
-            if (process.env.DEBUG_CAPTCHA === 'true') {
-              console.log(`[captcha debug] Pass 3 (thresh 165, scale 3, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
-            }
-            const ans = this.evaluateExpression(txt);
-            if (ans !== null) { calculated = ans; break; }
+        for (const psm of ['6', '11', '8', '7', '13']) {
+          await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
+          const ret = await this.worker.recognize(imageBuffer);
+          const txt = ret.data?.text?.trim() || '';
+          if (process.env.DEBUG_CAPTCHA === 'true') {
+            console.log(`[captcha debug] Pass 3 (raw, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
           }
+          const ans = this.evaluateExpression(txt);
+          if (ans !== null) { calculated = ans; break; }
         }
       }
 
