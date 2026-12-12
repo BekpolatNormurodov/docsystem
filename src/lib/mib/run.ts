@@ -592,7 +592,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     // «Uchishdagi» ishlar eski sessiyaga bog'liq — kutishdan oldin tugatib olamiz (aks holda SMS'i yo'qoladi).
     while (inflight.length) await drainOldest();
     const n = consecErrIds.length;
-    await prisma.mibClient.updateMany({ where: { id: { in: consecErrIds } }, data: { status: 'PENDING', error: null, checkedAt: null } });
+    await prisma.mibClient.updateMany({ where: { id: { in: consecErrIds } }, data: { status: 'PENDING', error: null, checkedAt: new Date() } });
     consecErrIds = [];
 
     if (engine.proxyUrl) {
@@ -618,14 +618,14 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   async function searchAndQueue(mode?: 'list' | 'detail'): Promise<boolean> {
     // Round-Robin Balansli Navbat: Avval umuman tekshirilmagan (attempts: 0),
     // so'ng eng uzoq kutgan mijozlar tartibida olinadi (bitta qiyin PINFLda tiqilib qolmaslik uchun).
-    const order = [{ checkedAt: 'asc' as const }, { attempts: 'asc' as const }, { id: 'asc' as const }];
+    const order = [{ attempts: 'asc' as const }, { checkedAt: 'asc' as const }, { id: 'asc' as const }];
     const client = mode === 'list'
       ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))
         ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order }))
       : mode === 'detail'
-        ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: { gt: 0, lte: 3 } }, orderBy: order }))
-          ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'DONE', attempts: { lt: MAX_DETAIL_ATTEMPTS }, cases: { some: { isTargetFirm: true, detailFetchedAt: null, archivedAt: null } } }, orderBy: order }))
+        ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'DONE', attempts: { lt: MAX_DETAIL_ATTEMPTS }, cases: { some: { isTargetFirm: true, detailFetchedAt: null, archivedAt: null } } }, orderBy: order }))
           ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))
+          ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order }))
         : (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))
           ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order }));
     if (!client) return false;
