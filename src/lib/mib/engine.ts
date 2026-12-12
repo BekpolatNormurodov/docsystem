@@ -307,9 +307,9 @@ export class MibEngine {
             secureCode = await this.captchaSolver.solve(imgBuffer);
             saveMibCaptchaAudit(imgBuffer, secureCode || 'unsolved');
             if (secureCode) {
-              this.log(`[captcha] MibSecure decros OCR yechildi -> ${secureCode}`);
+              this.log(`[captcha] OCR nomzod javob hisobladi -> ${secureCode} (MIBga yuborilmoqda...)`);
             } else {
-              this.log(`[captcha] MibSecure decros OCR o'qiy olmadi (attempt ${attempt}/${CAPTCHA_ATTEMPTS})`);
+              this.log(`[captcha] OCR matnni o'qiy olmadi (attempt ${attempt}/${CAPTCHA_ATTEMPTS})`);
             }
           }
         } catch (e) {
@@ -366,6 +366,7 @@ export class MibEngine {
       const redirectMatch = ajaxXml.match(/<redirect><!\[CDATA\[([^\]]+)\]\]><\/redirect>/i) || postRes.headers.get('ajax-location');
       const resultPath = (typeof redirectMatch === 'string' ? redirectMatch : redirectMatch?.[1]) || '';
       if (resultPath) {
+        this.log(`[captcha] MIB captcha javobini (${secureCode}) qabul qildi ✅`);
         const cleanResultPath = new URL(resultPath, `${this.baseUrl}/${baseUrl}`).href;
         const resultRes = await this.request(cleanResultPath);
         const resultHtml = await resultRes.text();
@@ -379,6 +380,7 @@ export class MibEngine {
       // toza deb qaytaramiz (run.ts uni CLEAN qiladi). Captcha haqiqatan xato bo'lsa mib.uz boshqa
       // (himoya kodi) feedback beradi — u bu shartga tushmaydi va pastda qayta urinaveramiz.
       if (/қарздорлик[\s\S]{0,40}аниқланмади|qarzdorlik[\s\S]{0,40}aniqlanmadi/i.test(ajaxXml)) {
+        this.log(`[captcha] MIB captcha javobini (${secureCode}) qabul qildi ✅ (Qarzdorlik yo'q)`);
         // MIBda qarzdorlik yo'q — toza (runner yozadi)
         return { success: true, pinfl, fio: '', totalDebt: '0', currentDebt: '0', cases: [], step10Url: '' };
       }
