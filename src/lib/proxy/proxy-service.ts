@@ -98,9 +98,8 @@ export class ProxyService {
     const ep = this.endpoints.find(x => x.url === proxyUrl);
     if (ep) {
       ep.failCount++;
-      if (ep.failCount >= 5) {
-        ep.benchedUntil = Date.now() + 5 * 60 * 1000;
-      }
+      // Yangi proksini tanlashda u yana qaytib olinmasligi uchun 10 daqiqa dam beriladi
+      ep.benchedUntil = Date.now() + 10 * 60 * 1000;
     }
   }
 

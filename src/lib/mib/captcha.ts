@@ -14,15 +14,15 @@ const LANG_PATH = process.env.MIB_TESSDATA_PATH || path.join(process.cwd(), 'tes
 
 interface Ones { val: number; regex: RegExp }
 const ONES: Ones[] = [
-  { val: 9, regex: /(?:^|\b)(?:т[ўоo]?[қкk]{2,}|ўшўқ|тоққиз|тоққ|туққиз|туққ|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm)(?:$|\b)/i },
-  { val: 8, regex: /(?:^|\b|\s)(?:саккиз|аккиз|акки|сакк|сакиз|sakkiz|cakkiz|cakk|cakkm)(?:$|\b|\s)/i },
-  { val: 7, regex: /(?:^|\b|\s)(?:[еэaа]тти|[еэaа]ти|аттис|зсатти|еттис|гетти|ettu|etti|yetti|ett|eTt|eTT|реленетти|релен|еленетти)(?:$|\b|\s)/i },
-  { val: 6, regex: /(?:^|\b)(?:олти|олты|олтu|бодти|бодт|olti|ontu|onTn)(?:$|\b)/i },
+  { val: 9, regex: /(?:^|\b)(?:т[ўоo]?[қкk]{2,}[инu]?з?|ўшўқ|тоққ[инu]з|тоққ|туққ[инu]з|туққ|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm)(?:$|\b)/i },
+  { val: 8, regex: /(?:^|\b|\s)(?:[сc]акк[инu]з|акк[инu]з|акк[инu]|[сc]акк|[сc]ак[инu]з|sakkiz|cakkiz|cakk|cakkm)(?:$|\b|\s)/i },
+  { val: 7, regex: /(?:^|\b|\s)(?:[еэaа]тт[инu]|[еэaа]т[инu]|аттис|зсатти|еттис|гетти|ettu|etti|yetti|ett|eTt|eTT|реленетти|релен|еленетти)(?:$|\b|\s)/i },
+  { val: 6, regex: /(?:^|\b)(?:олт[инu]|олты|бодти|бодт|olti|ontu|onTn)(?:$|\b)/i },
   { val: 5, regex: /(?:^|\b|\s)(?:беш|бэш|бeш|в5|бваш|бенги|бенг|6esh|besh|6ew)(?:$|\b|\s)/i },
-  { val: 4, regex: /(?:^|\b)(?:т[ўоo]рт|тўрт|турт|торт|to.?rt|tort|typt|topt)(?:$|\b)/i },
+  { val: 4, regex: /(?:^|\b)(?:т[ўоoy]рт|тўрт|турт|торт|to.?rt|tort|typt|topt)(?:$|\b)/i },
   { val: 3, regex: /(?:^|\b)(?:уч|y4|uy|uch|yч|yu|учч|у4)(?:$|\b)/i },
-  { val: 2, regex: /(?:^|\b)(?:икки|ики|мики|инник|инникс|ўрикки|урикки|вкки|иккu|ukk|ikk|mkk)(?:$|\b)/i },
-  { val: 1, regex: /(?:^|\b)(?:бир|оир|вир|вup|бuр|бирт|6up|6mp|bir)(?:$|\b)/i },
+  { val: 2, regex: /(?:^|\b)(?:[инu]кк[инu]|[инu]к[инu]|мики|[инu]нн[инu]к|[инu]нн[инu]кс|ўрикки|урикки|вкки|[инu]ккu|ukk|ikk|mkk)(?:$|\b)/i },
+  { val: 1, regex: /(?:^|\b)(?:б[инu]р|оир|вир|вup|бuр|бирт|6up|6mp|bir)(?:$|\b)/i },
 ];
 
 function paethPredictor(a: number, b: number, c: number): number {
@@ -209,33 +209,33 @@ export class CaptchaSolver {
     if (/(?:юз|йуз|yuz)/i.test(token)) return 100;
     if (/(?:тўқсон|токсон|туқсон|toqson|tokson|toqsan)/i.test(token)) return 90;
     if (/(?:саксон|саксан|sakson|saksan)/i.test(token)) return 80;
-    if (/(?:етмиш|етмыш|этмиш|yetmish|yettmish)/i.test(token)) return 70;
-    if (/(?:олтмиш|олтмыш|алтмиш|oltmish)/i.test(token)) return 60;
-    if (/(?:еллик|эллик|элик|елик|ellik|elik)/i.test(token)) return 50;
-    if (/(?:қирқ|кирк|кырк|qirq|kirk|kyrk)/i.test(token)) return 40;
-    if (/(?:ўттиз|оттиз|уттиз|ottiz|o.?ttiz|ytt|uttiz)/i.test(token)) return 30;
+    if (/(?:етм[инu]ш|етмыш|этм[инu]ш|yetmish|yettmish)/i.test(token)) return 70;
+    if (/(?:олтм[инu]ш|олтмыш|алтм[инu]ш|oltmish)/i.test(token)) return 60;
+    if (/(?:елл[инu]к|элл[инu]к|эл[инu]к|ел[инu]к|ellik|elik)/i.test(token)) return 50;
+    if (/(?:қирқ|к[инu]рқ|кырк|qirq|kirk|kyrk)/i.test(token)) return 40;
+    if (/(?:ўтт[инu]з|отт[инu]з|утт[инu]з|ottiz|o.?ttiz|ytt|uttiz)/i.test(token)) return 30;
     for (const one of ONES) {
       if (one.regex.test(token)) {
         if (/(?:тўқсон|токсон|туқсон|toqson|tokson)/i.test(token)) return 90 + one.val;
         if (/(?:саксон|саксан|sakson)/i.test(token)) return 80 + one.val;
-        if (/(?:етмиш|етмыш|этмиш|yetmish)/i.test(token)) return 70 + one.val;
-        if (/(?:олтмиш|олтмыш|алтмиш|oltmish)/i.test(token)) return 60 + one.val;
-        if (/(?:еллик|эллик|элик|елик|ellik)/i.test(token)) return 50 + one.val;
-        if (/(?:қирқ|кирк|кырк|qirq|kirk)/i.test(token)) return 40 + one.val;
-        if (/(?:ўттиз|оттиз|уттиз|ottiz)/i.test(token)) return 30 + one.val;
-        if (/(?:йигирма|йигир|йиғир|йирирма|йирир|иирма|иирм|кабай|yigirma|yugurma|yigir|yug)/i.test(token)) return 20 + one.val;
+        if (/(?:етм[инu]ш|етмыш|этм[инu]ш|yetmish)/i.test(token)) return 70 + one.val;
+        if (/(?:олтм[инu]ш|олтмыш|алтм[инu]ш|oltmish)/i.test(token)) return 60 + one.val;
+        if (/(?:елл[инu]к|элл[инu]к|эл[инu]к|ел[инu]к|ellik)/i.test(token)) return 50 + one.val;
+        if (/(?:қирқ|к[инu]рқ|кырк|qirq|kirk)/i.test(token)) return 40 + one.val;
+        if (/(?:ўтт[инu]з|отт[инu]з|утт[инu]з|ottiz)/i.test(token)) return 30 + one.val;
+        if (/(?:й[инu]г[инu]рма|й[инu]г[инu]р|й[инu]ғир|й[инu]р[инu]рма|й[инu]р[инu]р|[инu][инu]рма|[инu][инu]рм|кабай|yigirma|yugurma|yigir|yug)/i.test(token)) return 20 + one.val;
         if (/(?:ўн|он|ун|унге|ўнге|on|yn|yh|yн|vh|ўне|ўнеб|ўнеби)/i.test(token)) return 10 + one.val;
         return one.val;
       }
     }
     if (/(?:тўқсон|токсон|туқсон|toqson|tokson)/i.test(token)) return 90;
     if (/(?:саксон|саксан|sakson)/i.test(token)) return 80;
-    if (/(?:етмиш|етмыш|этмиш|yetmish)/i.test(token)) return 70;
-    if (/(?:олтмиш|олтмыш|алтмиш|oltmish)/i.test(token)) return 60;
-    if (/(?:еллик|эллик|элик|елик|ellik)/i.test(token)) return 50;
-    if (/(?:қирқ|кирк|кырк|qirq|kirk)/i.test(token)) return 40;
-    if (/(?:ўттиз|оттиз|уттиз|ottiz)/i.test(token)) return 30;
-    if (/(?:йигирма|йигир|йиғир|йирирма|йирир|иирма|иирм|кабай|yigirma|yugurma|yigir|yug)/i.test(token)) return 20;
+    if (/(?:етм[инu]ш|етмыш|этм[инu]ш|yetmish)/i.test(token)) return 70;
+    if (/(?:олтм[инu]ш|олтмыш|алтм[инu]ш|oltmish)/i.test(token)) return 60;
+    if (/(?:елл[инu]к|элл[инu]к|эл[инu]к|ел[инu]к|ellik)/i.test(token)) return 50;
+    if (/(?:қирқ|к[инu]рқ|кырк|qirq|kirk)/i.test(token)) return 40;
+    if (/(?:ўтт[инu]з|отт[инu]з|утт[инu]з|ottiz)/i.test(token)) return 30;
+    if (/(?:й[инu]г[инu]рма|й[инu]г[инu]р|й[инu]ғир|й[инu]р[инu]рма|й[инu]р[инu]р|[инu][инu]рма|[инu][инu]рм|кабай|yigirma|yugurma|yigir|yug)/i.test(token)) return 20;
     if (/(?:ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб)/i.test(token)) return 10;
     return null;
   }
@@ -243,9 +243,9 @@ export class CaptchaSolver {
   evaluateExpression(text: string): string | null {
     if (!text) return null;
 
-    const hasMinus = /-|—|–|айириш|ayirish|олиш|olish|минус|minus|айир|айр|ариш/i.test(text);
-    const hasMultiply = /\*|x|х|кўпайтириш|kupaytirish/i.test(text);
-    const hasPlus = /\+|қўшиш|qoshish|qushish|плюс|plus|кошиш|куши/i.test(text);
+    const hasMinus = /-|—|–|ай[инu]р[инu]ш|ayirish|ол[инu]ш|olish|м[инu]нус|minus|ай[инu]р|айр|ар[инu]ш/i.test(text);
+    const hasMultiply = /\*|x|х|кўпайт[инu]р[инu]ш|kupaytirish/i.test(text);
+    const hasPlus = /\+|қўш[инu]ш|qoshish|qushish|пл[юu]с|plus|кош[инu]ш|куш[инu]ш/i.test(text);
 
     const op = hasMinus ? '-' : (hasMultiply ? '*' : '+');
 
@@ -273,11 +273,11 @@ export class CaptchaSolver {
       const token = tokens[i];
 
       // Operator so'zlarini o'tkazib yuboramiz
-      if (/^(?:айириш|ayirish|олиш|olish|минус|minus|қўшиш|qoshish|qushish|плюс|plus|кўпайтириш|kupaytirish)$/i.test(token)) {
+      if (/^(?:ай[инu]р[инu]ш|ayirish|ол[инu]ш|olish|м[инu]нус|minus|қўш[инu]ш|qoshish|qushish|пл[юu]с|plus|кўпайт[инu]р[инu]ш|kupaytirish)$/i.test(token)) {
         continue;
       }
 
-      const isTens = /(?:^|\b)(?:ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб|йигирма|йигир|йиғир|йирирма|иирма|yigirma|yugurma|ўттиз|оттиз|уттиз|ottiz|қирқ|кирк|кырк|qirq|kirk|еллик|эллик|элик|елик|ellik|олтмиш|олтмыш|алтмиш|oltmish|етмиш|етмыш|этмиш|yetmish|саксон|саксан|sakson|тўқсон|токсон|туқсон|toqson)(?:$|\b)/i.test(token);
+      const isTens = /(?:^|\b)(?:ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб|й[инu]г[инu]рма|й[инu]г[инu]р|й[инu]ғир|й[инu]р[инu]рма|[инu][инu]рма|yigirma|yugurma|ўтт[инu]з|отт[инu]з|утт[инu]з|ottiz|қирқ|к[инu]рқ|кырк|qirq|kirk|елл[инu]к|элл[инu]к|эл[инu]к|ел[инu]к|ellik|олтм[инu]ш|олтмыш|алтм[инu]ш|oltmish|етм[инu]ш|етмыш|этм[инu]ш|yetmish|саксон|саксан|sakson|тўқсон|токсон|туқсон|toqson)(?:$|\b)/i.test(token);
       const tensVal = getTensValue(token);
 
       if (isTens) {
