@@ -205,15 +205,36 @@ export class CaptchaSolver {
     if (!token) return null;
     token = token.trim();
     if (/^\d+$/.test(token)) return parseInt(token, 10);
-    if (/(?:нол|нул|nol|zero)/i.test(token)) return 0;
-    if (/(?:ўттиз|оттиз|ottiz|o.?ttiz|ytt)/i.test(token)) return 30;
+    if (/(?:нол|нул|nol|zero|пол|нопь)/i.test(token)) return 0;
+    if (/(?:юз|йуз|yuz)/i.test(token)) return 100;
+    if (/(?:тўқсон|токсон|туқсон|toqson|tokson|toqsan)/i.test(token)) return 90;
+    if (/(?:саксон|саксан|sakson|saksan)/i.test(token)) return 80;
+    if (/(?:етмиш|етмыш|этмиш|yetmish|yettmish)/i.test(token)) return 70;
+    if (/(?:олтмиш|олтмыш|алтмиш|oltmish)/i.test(token)) return 60;
+    if (/(?:еллик|эллик|элик|елик|ellik|elik)/i.test(token)) return 50;
+    if (/(?:қирқ|кирк|кырк|qirq|kirk|kyrk)/i.test(token)) return 40;
+    if (/(?:ўттиз|оттиз|уттиз|ottiz|o.?ttiz|ytt|uttiz)/i.test(token)) return 30;
     for (const one of ONES) {
       if (one.regex.test(token)) {
+        if (/(?:тўқсон|токсон|туқсон|toqson|tokson)/i.test(token)) return 90 + one.val;
+        if (/(?:саксон|саксан|sakson)/i.test(token)) return 80 + one.val;
+        if (/(?:етмиш|етмыш|этмиш|yetmish)/i.test(token)) return 70 + one.val;
+        if (/(?:олтмиш|олтмыш|алтмиш|oltmish)/i.test(token)) return 60 + one.val;
+        if (/(?:еллик|эллик|элик|елик|ellik)/i.test(token)) return 50 + one.val;
+        if (/(?:қирқ|кирк|кырк|qirq|kirk)/i.test(token)) return 40 + one.val;
+        if (/(?:ўттиз|оттиз|уттиз|ottiz)/i.test(token)) return 30 + one.val;
         if (/(?:йигирма|йигир|йиғир|йирирма|йирир|иирма|иирм|кабай|yigirma|yugurma|yigir|yug)/i.test(token)) return 20 + one.val;
         if (/(?:ўн|он|ун|унге|ўнге|on|yn|yh|yн|vh|ўне|ўнеб|ўнеби)/i.test(token)) return 10 + one.val;
         return one.val;
       }
     }
+    if (/(?:тўқсон|токсон|туқсон|toqson|tokson)/i.test(token)) return 90;
+    if (/(?:саксон|саксан|sakson)/i.test(token)) return 80;
+    if (/(?:етмиш|етмыш|этмиш|yetmish)/i.test(token)) return 70;
+    if (/(?:олтмиш|олтмыш|алтмиш|oltmish)/i.test(token)) return 60;
+    if (/(?:еллик|эллик|элик|елик|ellik)/i.test(token)) return 50;
+    if (/(?:қирқ|кирк|кырк|qirq|kirk)/i.test(token)) return 40;
+    if (/(?:ўттиз|оттиз|уттиз|ottiz)/i.test(token)) return 30;
     if (/(?:йигирма|йигир|йиғир|йирирма|йирир|иирма|иирм|кабай|yigirma|yugurma|yigir|yug)/i.test(token)) return 20;
     if (/(?:ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб)/i.test(token)) return 10;
     const d = token.match(/\d+/);
@@ -239,7 +260,7 @@ export class CaptchaSolver {
       const n1 = parseInt(rawDigits[0], 10);
       const n2 = parseInt(rawDigits[1], 10);
       const resVal = op === '+' ? (n1 + n2) : (op === '-' ? Math.abs(n1 - n2) : (n1 * n2));
-      if (!isNaN(resVal) && resVal >= 0 && resVal <= 60) {
+      if (!isNaN(resVal) && resVal >= 0 && resVal <= 100) {
         return String(resVal);
       }
     }
@@ -249,6 +270,18 @@ export class CaptchaSolver {
     const tokens = cleanTokensText.split(/\s+/).filter(Boolean);
     const parsedNumbers: number[] = [];
 
+    const getTensValue = (t: string): number => {
+      if (/(?:тўқсон|токсон|туқсон|toqson|tokson)/i.test(t)) return 90;
+      if (/(?:саксон|саксан|sakson)/i.test(t)) return 80;
+      if (/(?:етмиш|етмыш|этмиш|yetmish)/i.test(t)) return 70;
+      if (/(?:олтмиш|олтмыш|алтмиш|oltmish)/i.test(t)) return 60;
+      if (/(?:еллик|эллик|элик|елик|ellik)/i.test(t)) return 50;
+      if (/(?:қирқ|кирк|кырк|qirq|kirk)/i.test(t)) return 40;
+      if (/(?:ўттиз|оттиз|уттиз|ottiz)/i.test(t)) return 30;
+      if (/(?:йигирма|йигир|йиғир|йирирма|иирма|yigirma|yugurma)/i.test(t)) return 20;
+      return 10;
+    };
+
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
 
@@ -257,18 +290,18 @@ export class CaptchaSolver {
         continue;
       }
 
-      const isTens = /(?:^|\b)(?:ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб|йигирма|йигир|йиғир|йирирма|иирма|yigirma|yugurma)(?:$|\b)/i.test(token);
-      const tensVal = /(?:йигирма|йигир|йиғир|йирирма|иирма|yigirma|yugurma)/i.test(token) ? 20 : 10;
+      const isTens = /(?:^|\b)(?:ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб|йигирма|йигир|йиғир|йирирма|иирма|yigirma|yugurma|ўттиз|оттиз|уттиз|ottiz|қирқ|кирк|кырк|qirq|kirk|еллик|эллик|элик|елик|ellik|олтмиш|олтмыш|алтмиш|oltmish|етмиш|етмыш|этмиш|yetmish|саксон|саксан|sakson|тўқсон|токсон|туқсон|toqson)(?:$|\b)/i.test(token);
+      const tensVal = getTensValue(token);
 
       if (isTens) {
-        // Tokenning o'zi allaqachon birikkan son bo'lsa (masalan "ўнбеш")
+        // Tokenning o'zi allaqachon birikkan son bo'lsa (masalan "ўнбеш" yoki "қирқбеш")
         const selfVal = this.parseSingleNumber(token);
-        if (selfVal !== null && selfVal !== 10 && selfVal !== 20) {
+        if (selfVal !== null && selfVal % 10 !== 0) {
           parsedNumbers.push(selfVal);
           continue;
         }
 
-        // Keyingi token 1..9 oralig'idagi birlik bo'lsa (masalan "ўн" + "беш" = 15)
+        // Keyingi token 1..9 oralig'idagi birlik bo'lsa (masalan "қирқ" + "беш" = 45)
         if (i + 1 < tokens.length) {
           const nextToken = tokens[i + 1];
           const nextVal = this.parseSingleNumber(nextToken);
@@ -289,7 +322,7 @@ export class CaptchaSolver {
       }
     }
 
-    const isValidMathResult = (v: number) => !isNaN(v) && v >= 0 && v <= 60;
+    const isValidMathResult = (v: number) => !isNaN(v) && v >= 0 && v <= 100;
 
     if (parsedNumbers.length >= 2) {
       const n1 = parsedNumbers[0];
