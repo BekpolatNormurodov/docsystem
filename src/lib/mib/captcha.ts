@@ -400,20 +400,23 @@ export class CaptchaSolver {
         }
       }
 
-      // 3-bosqich: Fallback — Preprocessed Binarized 3x BMP (Toza thresholdlar: 165, 175, 185)
+      // 3-bosqich: Fallback — Preprocessed Binarized 3x & 4x BMP (Multi-threshold: 155, 165, 175, 185, 195)
       if (calculated === null) {
-        for (const thresh of [165, 175, 185]) {
-          const bmpBuf = preprocessMibCaptchaToBmp(imageBuffer, thresh, 3);
-          if (bmpBuf && bmpBuf !== imageBuffer) {
-            for (const psm of ['6', '8', '13', '7']) {
-              await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
-              const ret = await this.worker.recognize(bmpBuf);
-              const txt = ret.data?.text?.trim() || '';
-              const ans = this.evaluateExpression(txt, is100px);
-              if (ans !== null) { calculated = ans; break; }
+        for (const thresh of [155, 165, 175, 185, 195]) {
+          for (const scale of [3, 4]) {
+            const bmpBuf = preprocessMibCaptchaToBmp(imageBuffer, thresh, scale);
+            if (bmpBuf && bmpBuf !== imageBuffer) {
+              for (const psm of ['6', '8', '13', '7', '11']) {
+                await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
+                const ret = await this.worker.recognize(bmpBuf);
+                const txt = ret.data?.text?.trim() || '';
+                const ans = this.evaluateExpression(txt, is100px);
+                if (ans !== null) { calculated = ans; break; }
+              }
+              if (calculated !== null) break;
             }
-            if (calculated !== null) break;
           }
+          if (calculated !== null) break;
         }
       }
     } catch {
