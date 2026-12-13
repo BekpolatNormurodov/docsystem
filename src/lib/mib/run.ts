@@ -948,35 +948,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   try {
     let noMore = false;
     while (await stillRunning(reportId)) {
-      // ── PARALLEL 2 BOSQICH: detal (SMS) va ro'yxat BIR VAQTDA. SMS oynasi detal kerak mijozlar bilan
-      //    to'ldiriladi; kodlar kutilayotgan har bo'sh daqiqada navbatdagi mijozning ro'yxati olinadi.
-      //    Shunday qilib ro'yxat SMS'ni kutmaydi, detal esa ro'yxat tugashini kutmaydi.
-      if (cfg.twoPhase && cfg.deepDetail && sims.length) {
-        let more = true;
-        while (more && inflight.length < windowCap() && (await stillRunning(reportId))) more = await searchAndQueue('detail');
-        if (inflight.length === 0) {
-          if (await searchAndQueue('list')) continue;      // detal ishi yo'q — ro'yxatni davom ettiramiz
-          if (await searchAndQueue('detail')) continue;    // ro'yxat tugadi — qolgan detal
-          break;                                           // ikkalasi ham tugadi
-        }
-        await drainOldest(() => searchAndQueue('list'));
-        // Har tugagan koddan keyin 8 ta parallel oqimda yangi mijozlar ro'yxati alohida IP va alohida sessiya bilan olinadi:
-        if (await stillRunning(reportId)) {
-          const pendingClients = await prisma.mibClient.findMany({
-            where: { reportId, status: 'PENDING', attempts: 0 },
-            orderBy: [{ id: 'asc' }],
-            take: 8,
-          });
-          if (pendingClients.length > 0) {
-            await Promise.all(pendingClients.map((c) => executePinflSearchParallel(c)));
-          } else {
-            await searchAndQueue('list');
-          }
-        }
-        continue;
-      }
-      // ── PARALLEL 8-WORKER REGULAR RUNNER ──────────────────────────────────────────
-      // Har bir siklda 8 ta PINFL bir vaqtda parallel olinadi va har biriga ALOHIDA MibEngine (alohida sticky proxy IP va alohida JSESSIONID) biriktiriladi.
+      // Har bir siklda 8 ta PENDING PINFL bir vaqtda parallel olinadi va HAR BIRI ALOHIDA MibEngine (alohida sticky proxy IP va alohida JSESSIONID) bilan ishlaydi
       const pendingBatch = await prisma.mibClient.findMany({
         where: { reportId, status: 'PENDING' },
         orderBy: [{ attempts: 'asc' }, { id: 'asc' }],
@@ -984,8 +956,8 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       });
 
       if (pendingBatch.length > 0) {
+        log(`⚡️ 8 ta PINFL parallel ishga tushirilmoqda (8 ta alohida Proxy IP va toza JSESSIONID)...`);
         await Promise.all(pendingBatch.map((c) => executePinflSearchParallel(c)));
-        await bump();
         continue;
       }
       if (inflight.length === 0) {
