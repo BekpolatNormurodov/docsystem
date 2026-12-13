@@ -1143,20 +1143,41 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       }
     };
 
-    const step1Loop = async () => {
-      while (await stillRunning(reportId)) {
-        const pendingBatch = await prisma.mibClient.findMany({
+    let claimLock: Promise<void> = Promise.resolve();
+    const claimNextStep1 = async () => {
+      let picked: { id: number; pinfl: string; attempts: number; checkedAt: Date | null } | null = null;
+      const prev = claimLock;
+      let release!: () => void;
+      claimLock = new Promise<void>((r) => { release = r; });
+      await prev;
+      try {
+        const cand = await prisma.mibClient.findFirst({
           where: { reportId, status: 'PENDING', checkedAt: null },
           orderBy: [{ attempts: 'asc' }, { id: 'asc' }],
-          take: STEP1_SLOTS,
+          select: { id: true, pinfl: true, attempts: true, checkedAt: true },
         });
-        if (pendingBatch.length === 0) break;
-        log(`⚡️ 1-bosqich: ${pendingBatch.length} ta PINFL parallel (warm sticky IP bilan) tekshirilmoqda...`);
-        await Promise.all(pendingBatch.map(async (c, idx) => {
-          if (idx > 0) await sleep(idx * 250);
-          return executePinflSearchParallel(c, idx);
-        }));
+        if (cand) {
+          await prisma.mibClient.update({ where: { id: cand.id }, data: { status: 'RUNNING' } });
+          picked = cand;
+        }
+      } finally {
+        release();
       }
+      return picked;
+    };
+
+    const step1Loop = async () => {
+      log(`⚡️ 1-bosqich: ${STEP1_SLOTS} ta mustaqil oqim (kutishsiz) ishga tushirildi...`);
+      await Promise.all(
+        Array.from({ length: STEP1_SLOTS }, async (_, slotIdx) => {
+          if (slotIdx > 0) await sleep(slotIdx * 250);
+          while (await stillRunning(reportId)) {
+            const client = await claimNextStep1();
+            if (!client) break;
+            await executePinflSearchParallel(client, slotIdx);
+          }
+        }),
+      );
       step1Finished = true;
     };
 
