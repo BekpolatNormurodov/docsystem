@@ -445,8 +445,7 @@ export class MibEngine {
         }
         if (!refreshed && attempt < CAPTCHA_ATTEMPTS) {
           try {
-            const freshSess = await this.initSession();
-            currentHtml = await this.getDebtSearchPage(freshSess.homeHtml);
+            currentHtml = await this.getDebtSearchPage(currentHtml);
             this.log(`[captcha] OCR null bo'ldi -> Wicket sahifasi toza yangilandi (attempt ${attempt}/${CAPTCHA_ATTEMPTS})`);
           } catch (e: any) {
             this.log(`⚠️ Captcha reloadsida xatolik: ${e.message}`);
@@ -547,8 +546,7 @@ export class MibEngine {
       // har bir muvaffaqiyatsiz urinishdan keyin toza fresh GET session (home -> debt search) orqali toza form listener olinadi.
       if (attempt < CAPTCHA_ATTEMPTS) {
         try {
-          const freshSess = await this.initSession();
-          currentHtml = await this.getDebtSearchPage(freshSess.homeHtml);
+          currentHtml = await this.getDebtSearchPage(currentHtml);
         } catch (e: any) {
           this.log(`⚠️ Qidiruv sahifasini toza yangilashda xatolik: ${e.message}`);
         }
