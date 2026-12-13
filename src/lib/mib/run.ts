@@ -702,6 +702,13 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     // Detail rejimida (mode === 'detail') esa listOnly majburan FALSE bo'ladi, aks holda SMS yuborish o'rniga mijoz darhol DONE bo'lib chiqib ketardi.
     const listOnly = mode === 'detail' ? false : (cfg.deepDetail && sims.length > 0 && (mode === 'list' || (mode === undefined && cfg.twoPhase && (client.attempts ?? 0) === 0)));
     // mijoz qidirilmoqda
+    // Profilaktik sessiya rotatsiyasi: SMS «uchishda» yo'q bo'lsa va sessiya eskirgan (>=15 daq yoki >=35 so'rov)
+    // bo'lsa, WAF Soft Rate-Limit kelishidan OLDIN yangi sticky IP + toza JSESSIONID ochamiz.
+    if (inflight.length === 0 && engine.needsSessionRefresh()) {
+      log(`↻ Sessiya profilaktik yangilanmoqda (${engine.sessionRequests} soʻrov, ${Math.round((Date.now() - engine.sessionCreatedAt) / 60_000)} daq)`);
+      engine.rotateProxy();
+      try { await bootSession(); } catch (e: any) { log(`⚠️ Profilaktik sessiya xatosi: ${e.message}`); }
+    }
     await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'RUNNING', attempts: { increment: 1 } } });
     try {
       debtPage = await engine.getDebtSearchPage((await engine.request('/home').then((r) => r.text())));

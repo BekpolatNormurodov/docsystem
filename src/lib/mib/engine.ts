@@ -86,6 +86,8 @@ export class MibEngine {
   baseUrl: string;
   cookies = new Map<string, string>();
   jsessionid = '';
+  sessionCreatedAt = 0;
+  sessionRequests = 0;
   /** Oxirgi olingan ijro-detal sahifasi (diagnostika: parser namunasi uchun, run.ts vaqti-vaqti bilan saqlaydi). */
   lastDetailHtml = '';
   captchaSolver: CaptchaSolver;
@@ -116,6 +118,13 @@ export class MibEngine {
         this.log(`⚠️ Proksi agent yaratishda xato: ${e.message}`);
       }
     }
+  }
+
+  public needsSessionRefresh(maxAgeMs = 15 * 60_000, maxReqs = 35): boolean {
+    if (!this.jsessionid || !this.sessionCreatedAt) return true;
+    if (Date.now() - this.sessionCreatedAt >= maxAgeMs) return true;
+    if (this.sessionRequests >= maxReqs) return true;
+    return false;
   }
 
   public close(): void {
@@ -227,6 +236,7 @@ export class MibEngine {
       clearTimeout(timer);
     }
     this.updateCookies(response);
+    this.sessionRequests += 1;
 
     if (this.proxyUrl) {
       proxyManager.reportSuccess(this.proxyUrl);
@@ -238,6 +248,8 @@ export class MibEngine {
   async initSession(): Promise<{ jsessionid: string; homeHtml: string }> {
     this.cookies.clear();
     this.jsessionid = '';
+    this.sessionCreatedAt = Date.now();
+    this.sessionRequests = 0;
     const res = await this.request('');
     let homeUrl = '/home';
     if (REDIRECTS.includes(res.status)) {
