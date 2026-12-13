@@ -494,16 +494,19 @@ export class CaptchaSolver {
         }
       }
 
-      // Pass 3: Fallback — Preprocessed Binarized 3x BMP (Threshold 140 - Ingichka/xira shriftlar uchun)
+      // Pass 3: Fallback — Preprocessed Binarized 3x BMP (Threshold 150/140/160 - Ingichka/xira shriftlar uchun)
       if (calculated === null) {
-        const bmpBuffer140 = preprocessMibCaptchaToBmp(imageBuffer, 140, 3);
-        if (bmpBuffer140 && bmpBuffer140 !== imageBuffer) {
-          for (const psm of ['11', '6', '8']) {
-            await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
-            const ret = await this.worker.recognize(bmpBuffer140);
-            const txt = ret.data?.text?.trim() || '';
-            const ans = this.evaluateExpression(txt);
-            if (ans !== null) { calculated = ans; break; }
+        for (const t of [150, 160, 140]) {
+          const bmpBuf = preprocessMibCaptchaToBmp(imageBuffer, t, 3);
+          if (bmpBuf && bmpBuf !== imageBuffer) {
+            for (const psm of ['6', '8', '13', '11']) {
+              await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
+              const ret = await this.worker.recognize(bmpBuf);
+              const txt = ret.data?.text?.trim() || '';
+              const ans = this.evaluateExpression(txt);
+              if (ans !== null) { calculated = ans; break; }
+            }
+            if (calculated !== null) break;
           }
         }
       }
