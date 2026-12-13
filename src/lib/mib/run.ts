@@ -979,14 +979,15 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         }
       }
 
-      // 1-bosqich (ro'yxat): faqat checkedAt=null (hali ro'yxati olinmagan) PENDING mijozlar
+      // 1-bosqich (ro'yxat): 8 talik parallel oqimda yangi PENDING mijozlar olinadi
       const pendingBatch = await prisma.mibClient.findMany({
         where: { reportId, status: 'PENDING', checkedAt: null },
         orderBy: [{ attempts: 'asc' }, { id: 'asc' }],
-        take: 4,
+        take: 8,
       });
 
       if (pendingBatch.length > 0) {
+        log(`⚡️ 8 ta PINFL parallel (staggered delay bilan) ishga tushirilmoqda...`);
         await Promise.all(pendingBatch.map(async (c, idx) => {
           if (idx > 0) await sleep(idx * 250);
           return executePinflSearchParallel(c);
