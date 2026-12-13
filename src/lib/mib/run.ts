@@ -725,8 +725,8 @@ export async function runMibReportJob(jobId: number): Promise<void> {
           } catch (e: any) {
             log(`⚠️ Yangi sessiyani boshlashda xato: ${e.message}`);
           }
+          if (await tripBreaker(client.id, reason)) return true;
         }
-        if (await tripBreaker(client.id, reason)) return true;
         await bump(); return true;
       }
       consecErrIds = []; // mib.uz to'g'ri javob berdi — ulanish joyida
