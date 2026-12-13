@@ -425,19 +425,32 @@ export class MibEngine {
 
       if (!secureCode) {
         if (attempt % 5 === 0) this.log(`${pinfl} · captcha qiyin (${attempt}/${CAPTCHA_ATTEMPTS})`);
-        const captchaLinkId = (debtPageHtml.match(/<a class="captcha[^"]*" id="([^"]+)"/i) || [])[1] || 'id6';
-        const refreshMatch = debtPageHtml.match(new RegExp(`Wicket\\.Ajax\\.ajax\\(\\{"u":"([^"]+)".*?"c":"${captchaLinkId}"`))
-          || debtPageHtml.match(/Wicket\.Ajax\.ajax\(\{"u":"([^"]+)".*?"c":"id6"/);
+        const captchaLinkId = (tabHtml.match(/<a class="captcha[^"]*" id="([^"]+)"/i) || [])[1] || 'id8';
+        const refreshMatch = currentHtml.match(new RegExp(`Wicket\\.Ajax\\.ajax\\(\\{"u":"([^"]+)".*?"c":"${captchaLinkId}"`))
+          || currentHtml.match(/Wicket\.Ajax\.ajax\(\{"u":"([^"]+)".*?"c":"id8"/);
+        let refreshed = false;
         if (refreshMatch) {
           try {
             const refUrl = new URL(refreshMatch[1]!, `${this.baseUrl}/${baseUrl}`).href;
             const refRes = await this.request(refUrl, { headers: { 'wicket-ajax': 'true', 'wicket-ajax-baseurl': baseUrl, 'x-requested-with': 'XMLHttpRequest', Referer: `${this.baseUrl}/${baseUrl}` } });
             const refXml = await refRes.text();
             const newCidMatch = refXml.match(/data-sc-captcha="([^"]+)"/i);
-            if (newCidMatch) currentCaptchaCid = newCidMatch[1];
-            const newImg = refXml.match(/src="([^"]*antiCache=[^"]*)"/i) || refXml.match(/<img[^>]*src="([^"]+)"/i);
-            if (newImg) currentCaptchaImg = new URL(newImg[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
+            if (newCidMatch && newCidMatch[1]) {
+              const newCid = newCidMatch[1]!;
+              currentHtml = currentHtml.replace(/data-sc-captcha="([^"]+)"/g, `data-sc-captcha="${newCid}"`);
+              refreshed = true;
+              this.log(`[captcha] OCR null bo'ldi -> Wicket AJAX orqali yangi captcha CID (${newCid}) olindi (attempt ${attempt}/${CAPTCHA_ATTEMPTS})`);
+            }
           } catch { /* ignore */ }
+        }
+        if (!refreshed && attempt < CAPTCHA_ATTEMPTS) {
+          try {
+            const freshSess = await this.initSession();
+            currentHtml = await this.getDebtSearchPage(freshSess.homeHtml);
+            this.log(`[captcha] OCR null bo'ldi -> Wicket sahifasi toza yangilandi (attempt ${attempt}/${CAPTCHA_ATTEMPTS})`);
+          } catch (e: any) {
+            this.log(`⚠️ Captcha reloadsida xatolik: ${e.message}`);
+          }
         }
         await sleep(1000);
         continue;
@@ -635,16 +648,34 @@ export class MibEngine {
         if (attempt % 5 === 0) this.log(`${pinfl} · ${workNumber} · captcha qiyin (${attempt}/${CAPTCHA_ATTEMPTS})`);
         const linkId = (formHtml.match(/<a class="captcha[^"]*" id="([^"]+)"/i) || [])[1] || 'id1d';
         const refreshMatch = html.match(new RegExp(`Wicket\\.Ajax\\.ajax\\(\\{"u":"([^"]+)".*?"c":"${linkId}"`));
+        let refreshed = false;
         if (refreshMatch) {
           try {
             const refUrl = new URL(refreshMatch[1]!, `${this.baseUrl}/${baseUrl}`).href;
             const refRes = await this.request(refUrl, { headers: { 'wicket-ajax': 'true', 'wicket-ajax-baseurl': baseUrl, 'x-requested-with': 'XMLHttpRequest', Referer: `${this.baseUrl}/${baseUrl}` } });
             const refXml = await refRes.text();
             const newCidMatch = refXml.match(/data-sc-captcha="([^"]+)"/i);
-            if (newCidMatch) currentCaptchaCid = newCidMatch[1];
+            if (newCidMatch && newCidMatch[1]) {
+              currentCaptchaCid = newCidMatch[1]!;
+              html = html.replace(/data-sc-captcha="([^"]+)"/g, `data-sc-captcha="${currentCaptchaCid}"`);
+              refreshed = true;
+              this.log(`[captcha] Monitoring SMS captcha OCR null bo'ldi -> Wicket AJAX orqali yangi CID (${currentCaptchaCid}) olindi (attempt ${attempt}/${CAPTCHA_ATTEMPTS})`);
+            }
             const newImg = refXml.match(/src="([^"]*antiCache=[^"]*)"/i) || refXml.match(/<img[^>]*src="([^"]+)"/i);
             if (newImg) currentCaptchaImg = new URL(newImg[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
           } catch { /* ignore */ }
+        }
+        if (!refreshed && attempt < CAPTCHA_ATTEMPTS) {
+          try {
+            const freshRes = await this.request(monitoringUrl);
+            html = await freshRes.text();
+            const freshFormMatch = html.match(/<form[^>]*id="pinfl_form"[\s\S]*?<\/form>/i);
+            const freshFormHtml = freshFormMatch ? freshFormMatch[0] : html;
+            currentCaptchaCid = (freshFormHtml.match(/data-sc-captcha="([^"]+)"/i) || [])[1];
+            this.log(`[captcha] Monitoring SMS captcha OCR null bo'ldi -> monitoring sahifasi toza yangilandi`);
+          } catch (e: any) {
+            this.log(`⚠️ Monitoring captchasi yangilanishida xatolik: ${e.message}`);
+          }
         }
         await sleep(1000);
         continue;
