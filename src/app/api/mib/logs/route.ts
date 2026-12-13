@@ -67,6 +67,7 @@ export async function GET(req: NextRequest) {
       progress: { total, checked, pending, failed: st.FAILED ?? 0, perMin, etaMin: perMin > 0 ? Math.round(pending / perMin) : null },
       phase: { twoPhase: cfg.twoPhase && cfg.deepDetail, pendingNew, awaiting, oursTotal, oursDetailed },
       halt: runtime.halt,
+      proxy: runtime.proxy,
       sims: cfg.sims.map((x) => ({ id: x.id, label: x.label, phone: x.phone, state: x.state, slot: x.slot ?? null })),
       received: [...recv.values()],
     },

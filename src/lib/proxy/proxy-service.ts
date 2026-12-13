@@ -89,16 +89,21 @@ export class ProxyService {
     const ep = this.endpoints.find(x => x.url === proxyUrl);
     if (ep) {
       ep.successCount++;
+      if (ep.failCount > 0) ep.failCount = Math.max(0, ep.failCount - 1);
       if (bytes) ep.bytesTransferred = (ep.bytesTransferred || 0) + bytes;
     }
   }
 
-  public reportRateLimit(proxyUrl: string, benchMs: number = 15 * 60 * 1000): void {
+  public reportRateLimit(proxyUrl: string, benchMs?: number): void {
     const ep = this.endpoints.find(x => x.url === proxyUrl);
     if (ep) {
       ep.rateLimitCount++;
-      ep.benchedUntil = Date.now() + benchMs;
-      console.warn(`[ProxyService] Proxy (${ep.provider}) ${formatProxyForLog(proxyUrl)} RATE-LIMITED! Benched for ${Math.round(benchMs / 1000)}s.`);
+      // Exponential backoff: 15m → 30m → 60m (max 60m)
+      const mult = Math.min(4, Math.pow(2, Math.min(ep.rateLimitCount - 1, 2)));
+      const dur = benchMs ?? 15 * 60 * 1000 * mult;
+      ep.benchedUntil = Date.now() + dur;
+      const st = this.getStats();
+      console.warn(`[ProxyService] ${formatProxyForLog(proxyUrl)} RATE-LIMITED (#${ep.rateLimitCount}) → ${Math.round(dur / 60000)}m dam (sog'lom: ${st.healthy}/${st.total})`);
     }
   }
 
@@ -106,8 +111,11 @@ export class ProxyService {
     const ep = this.endpoints.find(x => x.url === proxyUrl);
     if (ep) {
       ep.failCount++;
-      // Yangi proksini tanlashda u yana qaytib olinmasligi uchun 10 daqiqa dam beriladi
-      ep.benchedUntil = Date.now() + 10 * 60 * 1000;
+      // Exponential backoff: 5m → 15m → 30m (max 30m)
+      const mins = ep.failCount === 1 ? 5 : ep.failCount === 2 ? 15 : 30;
+      ep.benchedUntil = Date.now() + mins * 60 * 1000;
+      const st = this.getStats();
+      console.warn(`[ProxyService] ${formatProxyForLog(proxyUrl)} FAILED (#${ep.failCount}) → ${mins}m dam (sog'lom: ${st.healthy}/${st.total})`);
     }
   }
 

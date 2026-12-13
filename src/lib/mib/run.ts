@@ -17,6 +17,7 @@ import { CaptchaSolver } from './captcha';
 import { resolveCreditor } from './companies';
 import { getMibConfig, getActiveSims, learnSimSlot, parseSimSlot, type ActiveSim } from './config';
 import { pushMibLog } from './log-buffer';
+import { proxyManager } from './proxy-manager';
 import { firmKeyWords, creditorIsOurs } from './creditor-match';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // SMS OTP kutish chegarasi endi Sozlamalarда (cfg.smsTimeoutSec, default 120s) — deploy'siz o'zgartiriladi.
@@ -153,10 +154,12 @@ function writeRuntimeSnapshot(reportId: number, force = false): void {
   runtimeWriteAt.set(reportId, now);
   const p = runtimePath(reportId);
   const tmp = `${p}.tmp.${process.pid}`;
+  const ps = proxyManager.getStats();
   const payload = JSON.stringify({
     updatedAt: now,
     run: RUN_INFO.get(reportId) ?? null,
     halt: LAST_HALT.get(reportId) ?? null,
+    proxy: { total: ps.total, healthy: ps.healthy, benched: ps.benched },
   });
   void fs.promises.mkdir(path.dirname(p), { recursive: true })
     .then(() => fs.promises.writeFile(tmp, payload))
@@ -164,19 +167,20 @@ function writeRuntimeSnapshot(reportId: number, force = false): void {
     .catch(() => {});
 }
 
-export async function readRuntimeSnapshot(reportId: number): Promise<{ run: MibRunInfo | null; halt: MibHalt | null; updatedAt: number | null }> {
+export async function readRuntimeSnapshot(reportId: number): Promise<{ run: MibRunInfo | null; halt: MibHalt | null; proxy: { total: number; healthy: number; benched: number } | null; updatedAt: number | null }> {
   try {
     const raw = await fs.promises.readFile(runtimePath(reportId), 'utf8');
-    const data = JSON.parse(raw) as { updatedAt?: number; run?: MibRunInfo | null; halt?: MibHalt | null };
+    const data = JSON.parse(raw) as { updatedAt?: number; run?: MibRunInfo | null; halt?: MibHalt | null; proxy?: { total: number; healthy: number; benched: number } | null };
     const updatedAt = typeof data.updatedAt === 'number' ? data.updatedAt : null;
     const stale = !updatedAt || Date.now() - updatedAt > 90_000;
     return {
       run: stale ? null : (data.run ?? null),
       halt: data.halt ?? null,
+      proxy: stale ? null : (data.proxy ?? null),
       updatedAt,
     };
   } catch {
-    return { run: RUN_INFO.get(reportId) ?? null, halt: LAST_HALT.get(reportId) ?? null, updatedAt: null };
+    return { run: RUN_INFO.get(reportId) ?? null, halt: LAST_HALT.get(reportId) ?? null, proxy: null, updatedAt: null };
   }
 }
 

@@ -20,6 +20,7 @@ interface Monitor {
   progress: { total: number; checked: number; pending: number; failed: number; perMin: number; etaMin: number | null };
   phase?: { twoPhase: boolean; pendingNew: number; awaiting: number; oursTotal: number; oursDetailed: number };
   halt: { at: number; reason: string; waiting: boolean; retryAt?: number; attempt?: number } | null;
+  proxy?: { total: number; healthy: number; benched: number } | null;
   sims: { id: string; label: string; phone: string; state: 'pending' | 'on' | 'off'; slot: number | null }[];
   received: { key: string; count: number; used: number; lastAt: string | null }[];
 }
@@ -262,6 +263,13 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
             </span>
           )}
           {run && <span className="text-xs text-muted">{t('Joriy run')}: {ago(t, run.startedAt)}</span>}
+          {mon?.proxy && mon.proxy.total > 0 && (
+            <span className={cx('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium tabular-nums',
+              mon.proxy.benched > mon.proxy.total * 0.3 ? 'border-amber-500/40 text-amber-700 dark:text-amber-300' : 'border-line text-muted')}>
+              Proxy: <b className="text-emerald-600 dark:text-emerald-300">{n(mon.proxy.healthy)}</b>/{n(mon.proxy.total)}
+              {mon.proxy.benched > 0 && <span className="text-amber-600 dark:text-amber-300">({n(mon.proxy.benched)} {t('damda')})</span>}
+            </span>
+          )}
           {tot.req > 0 && (
             <span className="ml-auto text-xs text-muted tabular-nums" title={statSince ? `${t('Hisobot boʻyicha')} · ${new Date(statSince).toLocaleString('ru-RU')}` : undefined}>
               SMS: <b className="text-fg">{n(tot.req)}</b> {t('soʻraldi')} · <b className="text-emerald-600 dark:text-emerald-300">{n(tot.ok)}</b> {t('keldi')} · <b className={tot.miss ? 'text-rose-600 dark:text-rose-300' : 'text-fg'}>{n(tot.miss)}</b> {t('kelmadi')}
