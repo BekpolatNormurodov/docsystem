@@ -342,9 +342,11 @@ export class CaptchaSolver {
                 const tT = rT.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
                 const tB = rB.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
 
-                const hasPlus = /\+|[қкk][ўоu]ш|qosh|qush|plus|пл[юu]с/i.test(tT) || /\+|[қкk][ўоu]ш|qosh|qush|plus|пл[юu]с/i.test(tB) || /[сc]$/i.test(tT);
-                const hasMinus = /[-—–=]|ай[ррл]|ayir|olish|minus|м[инu]нус/i.test(tT) || /[-—–=]|ай[ррл]|ayir|olish|minus|м[инu]нус/i.test(tB);
-                const opSign = hasPlus ? '+' : (hasMinus ? '-' : (is100px ? '-' : '+'));
+                const hasPlus1 = /\+|[қкk][ўоu]ш|qosh|qush|plus|пл[юu]с/i.test(tT) || /[сc]$/i.test(tT);
+                const hasMinus1 = /[-—–=]|ай[ррл]|ayir|olish|minus|м[инu]нус/i.test(tT);
+                const hasPlus2 = /\+|[қкk][ўоu]ш|qosh|qush|plus|пл[юu]с/i.test(tB);
+                const hasMinus2 = /[-—–=]|ай[ррл]|ayir|olish|minus|м[инu]нус/i.test(tB);
+                const opSign = hasPlus1 ? '+' : (hasMinus1 ? '-' : (hasPlus2 ? '+' : (hasMinus2 ? '-' : (is100px ? '-' : '+'))));
                 const combined = `${tT} ${opSign} ${tB}`.trim();
                 const ans = this.evaluateExpression(combined, true);
                 if (ans !== null) { calculated = ans; break; }
@@ -367,9 +369,11 @@ export class CaptchaSolver {
                       const rB = await this.worker.recognize(bmpBuf, { rectangle: { left: leftX, top: botY, width: widthW, height: Math.min(300 - botY, 180) } });
                       const tT = rT.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
                       const tB = rB.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
-                      const hasPlus = /\+|[қкk][ўоu]ш|qosh|qush|plus|пл[юu]с/i.test(tT) || /\+|[қкk][ўоu]ш|qosh|qush|plus|пл[юu]с/i.test(tB) || /[сc]$/i.test(tT);
-                      const hasMinus = /[-—–=]|ай[ррл]|ayir|olish|minus|м[инu]нус/i.test(tT) || /[-—–=]|ай[ррл]|ayir|olish|minus|м[инu]нус/i.test(tB);
-                      const opSign = hasPlus ? '+' : (hasMinus ? '-' : (is100px ? '-' : '+'));
+                      const hasPlus1 = /\+|[қкk][ўоu]ш|qosh|qush|plus|пл[юu]с/i.test(tT) || /[сc]$/i.test(tT);
+                      const hasMinus1 = /[-—–=]|ай[ррл]|ayir|olish|minus|м[инu]нус/i.test(tT);
+                      const hasPlus2 = /\+|[қкk][ўоu]ш|qosh|qush|plus|пл[юu]с/i.test(tB);
+                      const hasMinus2 = /[-—–=]|ай[ррл]|ayir|olish|minus|м[инu]нус/i.test(tB);
+                      const opSign = hasPlus1 ? '+' : (hasMinus1 ? '-' : (hasPlus2 ? '+' : (hasMinus2 ? '-' : (is100px ? '-' : '+'))));
                       const combined = `${tT} ${opSign} ${tB}`.trim();
                       const ans = this.evaluateExpression(combined, true);
                       if (ans !== null) { calculated = ans; break; }
