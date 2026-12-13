@@ -948,19 +948,27 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   try {
     let noMore = false;
     while (await stillRunning(reportId)) {
-      // Optima: 4 ta PENDING PINFL parallel olinadi (har biriga oraliq mikro-delay (250ms) bilan alohida Sticky Proxy IP va alohida JSESSIONID)
+      // 2-bosqich (SMS detal): avval SMS oynasini (windowCap) detal kutayotgan mijozlar bilan to'ldiramiz
+      if (cfg.twoPhase && cfg.deepDetail && sims.length) {
+        while (inflight.length < windowCap() && (await stillRunning(reportId))) {
+          const queuedDetail = await searchAndQueue('detail');
+          if (!queuedDetail) break;
+        }
+      }
+
+      // 1-bosqich (ro'yxat): faqat checkedAt=null (hali ro'yxati olinmagan) PENDING mijozlar
       const pendingBatch = await prisma.mibClient.findMany({
-        where: { reportId, status: 'PENDING' },
+        where: { reportId, status: 'PENDING', checkedAt: null },
         orderBy: [{ attempts: 'asc' }, { id: 'asc' }],
         take: 4,
       });
 
       if (pendingBatch.length > 0) {
-        log(`⚡️ 4 ta PINFL parallel (staggered delay bilan) ishga tushirilmoqda...`);
         await Promise.all(pendingBatch.map(async (c, idx) => {
-          if (idx > 0) await sleep(idx * 250); // MIB WAF rate limit oldini olish uchun 250ms mikro-pauza
+          if (idx > 0) await sleep(idx * 250);
           return executePinflSearchParallel(c);
         }));
+        if (inflight.length > 0) await drainOldest();
         continue;
       }
       if (inflight.length === 0) {
