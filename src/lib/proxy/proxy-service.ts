@@ -1,5 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { ProxyEndpoint, ProxyProvider, ProxyServiceStats } from './types';
 import { WebshareProxyProvider } from './webshare-provider';
+
+const STATE_PATH = path.join(process.cwd(), 'storage', 'proxy-state.json');
 
 export function formatProxyForLog(url: string | null | undefined): string {
   if (!url) return '';
@@ -38,14 +42,51 @@ export class ProxyService {
       }
     }
 
-    // Preserve statistics for endpoints that already exist
+    // Preserve statistics for endpoints that already exist (+ restore persisted cooldowns on boot)
+    const persisted = this.loadState();
     const existingMap = new Map<string, ProxyEndpoint>(this.endpoints.map(ep => [ep.url, ep]));
+    const now = Date.now();
     this.endpoints = newEndpoints.map(ep => {
       if (existingMap.has(ep.url)) return existingMap.get(ep.url)!;
+      const saved = persisted[ep.url];
+      if (saved) {
+        if (saved.benchedUntil > now) ep.benchedUntil = saved.benchedUntil;
+        ep.failCount = saved.failCount || 0;
+        ep.rateLimitCount = saved.rateLimitCount || 0;
+        ep.successCount = saved.successCount || 0;
+      }
       return ep;
     });
 
-    console.log(`[ProxyService] Active total proxies: ${this.endpoints.length} across ${this.providers.size} provider(s).`);
+    const benched = this.endpoints.filter(ep => ep.benchedUntil > now).length;
+    console.log(`[ProxyService] Active total proxies: ${this.endpoints.length} across ${this.providers.size} provider(s)${benched ? ` (${benched} damda tiklandi)` : ''}.`);
+  }
+
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private loadState(): Record<string, { benchedUntil: number; failCount: number; rateLimitCount: number; successCount: number }> {
+    try {
+      const raw = fs.readFileSync(STATE_PATH, 'utf8');
+      return JSON.parse(raw) || {};
+    } catch { return {}; }
+  }
+
+  private scheduleSave(): void {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      const now = Date.now();
+      const out: Record<string, { benchedUntil: number; failCount: number; rateLimitCount: number; successCount: number }> = {};
+      for (const ep of this.endpoints) {
+        if (ep.benchedUntil > now || ep.failCount > 0 || ep.rateLimitCount > 0) {
+          out[ep.url] = { benchedUntil: ep.benchedUntil, failCount: ep.failCount, rateLimitCount: ep.rateLimitCount, successCount: ep.successCount };
+        }
+      }
+      const tmp = `${STATE_PATH}.tmp.${process.pid}`;
+      void fs.promises.mkdir(path.dirname(STATE_PATH), { recursive: true })
+        .then(() => fs.promises.writeFile(tmp, JSON.stringify(out)))
+        .then(() => fs.promises.rename(tmp, STATE_PATH))
+        .catch(() => {});
+    }, 2000);
   }
 
   /**
@@ -102,6 +143,7 @@ export class ProxyService {
       const mult = Math.min(4, Math.pow(2, Math.min(ep.rateLimitCount - 1, 2)));
       const dur = benchMs ?? 15 * 60 * 1000 * mult;
       ep.benchedUntil = Date.now() + dur;
+      this.scheduleSave();
       const st = this.getStats();
       console.warn(`[ProxyService] ${formatProxyForLog(proxyUrl)} RATE-LIMITED (#${ep.rateLimitCount}) → ${Math.round(dur / 60000)}m dam (sog'lom: ${st.healthy}/${st.total})`);
     }
@@ -114,6 +156,7 @@ export class ProxyService {
       // Exponential backoff: 5m → 15m → 30m (max 30m)
       const mins = ep.failCount === 1 ? 5 : ep.failCount === 2 ? 15 : 30;
       ep.benchedUntil = Date.now() + mins * 60 * 1000;
+      this.scheduleSave();
       const st = this.getStats();
       console.warn(`[ProxyService] ${formatProxyForLog(proxyUrl)} FAILED (#${ep.failCount}) → ${mins}m dam (sog'lom: ${st.healthy}/${st.total})`);
     }
