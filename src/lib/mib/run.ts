@@ -737,6 +737,9 @@ export async function runMibReportJob(jobId: number): Promise<void> {
             log(`⚠️ Yangi sessiyani boshlashda xato: ${e.message}`);
           }
           if (await tripBreaker(client.id, reason)) return true;
+        } else {
+          // Captcha o'qilmagan bo'lsa ham kelgusi PINFL uchun fresh search page holatini ta'minlaymiz
+          try { await bootSession(); } catch { /* ignore */ }
         }
         await bump(); return true;
       }
