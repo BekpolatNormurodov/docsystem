@@ -290,6 +290,9 @@ export class CaptchaSolver {
 
     if (n1 === null || n2 === null) return null;
 
+    // 2-qatorli (100px) captchalarda ikkala qator (n1 va n2) ham toza o'qilgan bo'lishi shart!
+    if (is100px && (parsedNumbers.length < 2 || n1 === null || n2 === null)) return null;
+
     // 2-qatorli (100px) captchalarda 1-son (n1) har doim 10 va undan katta (o'nlik) bo'ladi
     if (is100px && n1 >= 1 && n1 <= 9) {
       n1 = 10 + n1;
@@ -325,15 +328,15 @@ export class CaptchaSolver {
         if (h >= 90) is100px = true;
       }
 
-      // 1-bosqich: 2 qatorli (100px) captchalarni to'g'ridan-to'g'ri RAW rasmdan top va bottom formatida o'qish
+      // 1-bosqich: 2 qatorli (100px) captchalarni to'g'ridan-to'g'ri RAW rasmdan top va bottom formatida o'qish (To'liq kenglik left=0, width=330)
       if (is100px) {
         try {
-          for (const [leftX, widthW] of [[10, 310], [0, 330], [20, 290], [30, 270], [40, 250]] as const) {
-            for (const [topH, botY] of [[50, 42], [52, 40], [48, 44], [45, 45]] as const) {
-              for (const psm of ['6', '8', '13', '7']) {
+          for (const [leftX, widthW] of [[0, 330], [5, 320], [10, 310]] as const) {
+            for (const [topH, botY] of [[46, 38], [48, 40], [44, 38], [50, 40]] as const) {
+              for (const psm of ['6', '8', '13', '7', '11']) {
                 await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
                 const rT = await this.worker.recognize(imageBuffer, { rectangle: { left: leftX, top: 0, width: widthW, height: topH } });
-                const rB = await this.worker.recognize(imageBuffer, { rectangle: { left: leftX, top: botY, width: widthW, height: Math.min(100 - botY, 58) } });
+                const rB = await this.worker.recognize(imageBuffer, { rectangle: { left: leftX, top: botY, width: widthW, height: Math.min(100 - botY, 60) } });
                 const tT = rT.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
                 const tB = rB.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
 
@@ -366,9 +369,9 @@ export class CaptchaSolver {
         }
       }
 
-      // 3-bosqich: Fallback — Preprocessed Binarized 3x BMP (Threshold 175, 160, 190)
+      // 3-bosqich: Fallback — Preprocessed Binarized 3x BMP (Toza thresholdlar: 165, 175, 185)
       if (calculated === null) {
-        for (const thresh of [175, 160, 190]) {
+        for (const thresh of [165, 175, 185]) {
           const bmpBuf = preprocessMibCaptchaToBmp(imageBuffer, thresh, 3);
           if (bmpBuf && bmpBuf !== imageBuffer) {
             for (const psm of ['6', '8', '13', '7']) {
