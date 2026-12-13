@@ -158,8 +158,9 @@ export class CaptchaSolver {
       return null;
     }
     if (/^(?:699|699a|69a|69)$/i.test(tLower)) return 5;
-    if (/^(?:—?ғўкбкиз|ғўккиз|—?ғўққиз|ғўққиз|ўкбкиз|ўккиз)$/i.test(tLower)) return 9;
-    if (/^(?:уни|ўни|ўнеbir|ўнебир)$/i.test(tLower)) return 11;
+    if (/^(?:—?ғўкбкиз|ғўккиз|—?ғўққиз|ғўққиз|ўкбкиз|ўккиз|туққиз|туққис|тўққис|тўккис|тоққис)$/i.test(tLower)) return 9;
+    if (/^(?:саккис|сакис|соккис|сокис|саккыс|сзкис|ақкиз|ақкис)$/i.test(tLower)) return 8;
+    if (/^(?:уни|ўни|ўнеbir|ўнебир|ўнеби|ўнеб)$/i.test(tLower)) return 11;
     if (/^(?:йирир|йирирм|дигиома|шиғиома|пая|fea|ййрарма|машинага)$/i.test(tLower)) return 20;
 
     if (/^(?:vuetta|vuette|vuetti|uetta)$/i.test(token)) return 17;
@@ -207,7 +208,7 @@ export class CaptchaSolver {
     let cleanText = text.replace(/=/g, ' - ').trim();
 
     // Compound word splitter: "ўнтўрт" -> "ўн тўрт", "ўнбеш" -> "ўн беш"
-    cleanText = cleanText.replace(/(?:ўн|ун|он|ўз|ўзбек|ўне)(bir|biri|бир|икки|ики|иши|уч|у4|ул|тўрт|турт|торт|тут|турк|беш|6еш|бей|олти|олты|онги|етти|этти|ети|саккиз|сакиз|тўққиз|тўккиз|туққиз|туккиз|ўккиз)/gi, 'ўн $1');
+    cleanText = cleanText.replace(/(?:ўн|ун|он|ўз|ўзбек|ўне)(bir|biri|бир|икки|ики|иши|уч|у4|ул|тўрт|турт|торт|тут|турк|беш|6еш|бей|олти|олты|онги|етти|этти|ети|саккиз|сакиз|саккис|тўққиз|тўккиз|туққиз|туккиз|ўккиз)/gi, 'ўн $1');
 
     cleanText = cleanText.replace(/((?:ўн|он|ун|йигирма|ўттиз|қирқ|еллик|олтмиш|етмиш|саксон|тўқсон))\s*[-—–]\s*((?:бир|икки|уч|тўрт|беш|олти|онги|онти|етти|саккиз|тўққиз|иши|ул))/gi, '$1 $2');
     const hasExplicitPlus = /\+|қўш[инu]ш|qoshish|qushish|пл[юu]с|plus/i.test(cleanText);
@@ -349,8 +350,35 @@ export class CaptchaSolver {
             }
             if (calculated !== null) break;
           }
+
+          // Fallback: 100px rasmlar uchun binarizatsiyalangan 3x BMP da sinab ko'rish
+          if (calculated === null) {
+            for (const thresh of [165, 175, 185]) {
+              const bmpBuf = preprocessMibCaptchaToBmp(imageBuffer, thresh, 3);
+              if (bmpBuf && bmpBuf !== imageBuffer) {
+                for (const [leftX, widthW] of [[0, 330 * 3], [15, 310 * 3]] as const) {
+                  for (const [topH, botY] of [[46 * 3, 38 * 3], [48 * 3, 40 * 3]] as const) {
+                    for (const psm of ['6', '8', '13', '7']) {
+                      await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
+                      const rT = await this.worker.recognize(bmpBuf, { rectangle: { left: leftX, top: 0, width: widthW, height: topH } });
+                      const rB = await this.worker.recognize(bmpBuf, { rectangle: { left: leftX, top: botY, width: widthW, height: Math.min(300 - botY, 180) } });
+                      const tT = rT.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
+                      const tB = rB.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
+                      const hasPlus = /\+|қўш|qosh/i.test(tT) || /\+|қўш|qosh/i.test(tB) || /[сc]$/i.test(tT);
+                      const opSign = hasPlus ? '+' : '-';
+                      const combined = `${tT} ${opSign} ${tB}`.trim();
+                      const ans = this.evaluateExpression(combined, true);
+                      if (ans !== null) { calculated = ans; break; }
+                    }
+                    if (calculated !== null) break;
+                  }
+                  if (calculated !== null) break;
+                }
+                if (calculated !== null) break;
+              }
+            }
+          }
         } catch { /* ignore */ }
-        // 2-qatorli (100px) rasmlarda toza crop top/bottom bo'lmasa, full-image shovqinli passlarga tushmasdan null qaytaramiz (xavfsiz retry)
         return calculated;
       }
 
