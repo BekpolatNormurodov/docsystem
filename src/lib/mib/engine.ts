@@ -603,8 +603,6 @@ export class MibEngine {
           if (innerCdata.includes('data-sc-captcha') || innerCdata.includes('pinfl') || innerCdata.includes('form') || innerCdata.includes('button')) {
             currentHtml = innerCdata;
             refreshedFromXml = true;
-            const cid = (innerCdata.match(/data-sc-captcha="([^"]+)"/i) || [])[1] || newCidFromXml;
-            this.log(`[captcha] Wicket AJAX XML'dan to'g'ridan-to'g'ri yangi CID (${cid}) va forma yangilandi (attempt ${attempt}/${CAPTCHA_ATTEMPTS})`);
             break;
           }
         }
