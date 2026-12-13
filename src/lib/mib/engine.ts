@@ -422,7 +422,8 @@ export class MibEngine {
       const ajaxXml = await postRes.text();
       const elapsedMs = Date.now() - t0;
       const redir = ajaxXml.includes('<redirect>') ? ', redirect' : '';
-      this.log(`[http] POST …/${shortPath} · ${pinfl} → ${postRes.status} (${ajaxXml.length}B, ${elapsedMs}ms${redir})`);
+      const proxyStr = formatProxyForLog(this.proxyUrl);
+      this.log(`[http] POST …/${shortPath} · ${pinfl} → ${postRes.status} (${ajaxXml.length}B, ${elapsedMs}ms${redir}) [IP: ${proxyStr}]`);
       const isWafStatus = postRes.status === 401 || postRes.status === 429 || postRes.status === 403;
       const isWafHtml = ajaxXml.includes('<!DOCTYPE') || ajaxXml.includes('<html') || ajaxXml.includes('Access Denied');
       const isSoftRateLimit = /Жуда кўп текширув сўровлари|Juda ko.?p tekshiruv/i.test(ajaxXml);
