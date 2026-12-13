@@ -546,13 +546,31 @@ export class MibEngine {
         this.log(`${httpHead} ✗ ${why}`);
       }
       // Captcha rad etilganda MIB AJAX ichida javob tariqasida yangi Wicket component XML beradi.
-      // 1134B holati va 2404B eskirgan Wicket listener holatlarini 100% bartaraf etish uchun
-      // har bir muvaffaqiyatsiz urinishdan keyin toza fresh GET session (home -> debt search) orqali toza form listener olinadi.
+      // Dastlab AJAX XML ichidagi yangi Wicket komponent HTML va data-sc-captcha CID larni olamiz.
       if (attempt < CAPTCHA_ATTEMPTS) {
-        try {
-          currentHtml = await this.getDebtSearchPage();
-        } catch (e: any) {
-          this.log(`⚠️ Qidiruv sahifasini toza yangilashda xatolik: ${e.message}`);
+        let refreshedFromXml = false;
+        const newCidFromXml = (ajaxXml.match(/data-sc-captcha="([^"]+)"/i) || [])[1];
+        if (newCidFromXml) {
+          const compMatches = Array.from(ajaxXml.matchAll(/<component[^>]*><!\[CDATA\[([\s\S]*?)\]\]><\/component>/gi));
+          for (const m of compMatches) {
+            const innerCdata = m[1]!;
+            if (innerCdata.includes('data-sc-captcha') || innerCdata.includes('pinfl') || innerCdata.includes('form')) {
+              currentHtml = innerCdata;
+              refreshedFromXml = true;
+              this.log(`[captcha] Wicket AJAX XML'dan to'g'ridan-to'g'ri yangi CID (${newCidFromXml}) va forma yangilandi (attempt ${attempt}/${CAPTCHA_ATTEMPTS})`);
+              break;
+            }
+          }
+          if (!refreshedFromXml) {
+            currentHtml = currentHtml.replace(/data-sc-captcha="([^"]+)"/g, `data-sc-captcha="${newCidFromXml}"`);
+          }
+        }
+        if (!refreshedFromXml) {
+          try {
+            currentHtml = await this.getDebtSearchPage();
+          } catch (e: any) {
+            this.log(`⚠️ Qidiruv sahifasini toza yangilashda xatolik: ${e.message}`);
+          }
         }
       }
       await sleep(1000);

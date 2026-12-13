@@ -211,8 +211,8 @@ export class CaptchaSolver {
     cleanText = cleanText.replace(/(?:ўн|ун|он|ўз|ўзбек|ўне)(bir|biri|бир|икки|ики|иши|уч|у4|ул|тўрт|турт|торт|тут|турк|беш|6еш|бей|олти|олты|онги|етти|этти|ети|саккиз|сакиз|саккис|тўққиз|тўккиз|туққиз|туккиз|ўккиз)/gi, 'ўн $1');
 
     cleanText = cleanText.replace(/((?:ўн|он|ун|йигирма|ўттиз|қирқ|еллик|олтмиш|етмиш|саксон|тўқсон))\s*[-—–]\s*((?:бир|икки|уч|тўрт|беш|олти|онги|онти|етти|саккиз|тўққиз|иши|ул))/gi, '$1 $2');
-    const hasExplicitPlus = /\+|қўш[инu]ш|qoshish|qushish|пл[юu]с|plus/i.test(cleanText);
-    const hasExplicitMinus = /(?:\s[-—–]\s|ай[инu]р[инu]ш|ayirish|ол[инu]ш|olish|м[инu]нус|minus)/i.test(cleanText);
+    const hasExplicitPlus = /\+|[қкk][ўоu]ш|qosh|qush|plus|пл[юu]с/i.test(cleanText);
+    const hasExplicitMinus = /(?:\s[-—–=]\s|ай[ррл]|ayir|olish|minus|м[инu]нус)/i.test(cleanText);
 
     let clean = cleanText.replace(/[€£]/g, 'e').replace(/[@]/g, 'a').toLowerCase()
       .replace(/[|="?~`_\r\n]/g, ' ').trim();
@@ -231,9 +231,9 @@ export class CaptchaSolver {
       if (/(?:етмиш|yetmish)/i.test(t)) return 70;
       if (/(?:олтмиш|oltmish)/i.test(t)) return 60;
       if (/(?:еллик|эллик|ellik)/i.test(t)) return 50;
-      if (/(?:қирқ|кирк)/i.test(t)) return 40;
-      if (/(?:ўттиз|оттиз)/i.test(t)) return 30;
-      if (/(?:йигирма|йигир|иеирма|иигирма|yigirma|играет|пая|fea|дигиома|шиғиома|йирир|ййрарма|машинага)/i.test(t)) return 20;
+      if (/(?:қирқ|кирк|книн)/i.test(t)) return 40;
+      if (/(?:ўттиз|оттиз|уттиз|ўтиз|отин)/i.test(t)) return 30;
+      if (/(?:йигирма|йигир|иеирма|иигирма|yigirma|играет|пая|fea|дигиома|шиғиома|йирир|ййрарма|машинага|йигарма|йигирм|игирма|йигрма)/i.test(t)) return 20;
       return 10;
     };
 
@@ -340,8 +340,9 @@ export class CaptchaSolver {
                 const tT = rT.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
                 const tB = rB.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
 
-                const hasPlus = /\+|қўш|qosh/i.test(tT) || /\+|қўш|qosh/i.test(tB) || /[сc]$/i.test(tT);
-                const opSign = hasPlus ? '+' : '-';
+                const hasPlus = /\+|[қкk][ўоu]ш|qosh|qush|plus|пл[юu]с/i.test(tT) || /\+|[қкk][ўоu]ш|qosh|qush|plus|пл[юu]с/i.test(tB) || /[сc]$/i.test(tT);
+                const hasMinus = /[-—–=]|ай[ррл]|ayir|olish|minus|м[инu]нус/i.test(tT) || /[-—–=]|ай[ррл]|ayir|olish|minus|м[инu]нус/i.test(tB);
+                const opSign = hasPlus ? '+' : (hasMinus ? '-' : (is100px ? '-' : '+'));
                 const combined = `${tT} ${opSign} ${tB}`.trim();
                 const ans = this.evaluateExpression(combined, true);
                 if (ans !== null) { calculated = ans; break; }
@@ -364,8 +365,9 @@ export class CaptchaSolver {
                       const rB = await this.worker.recognize(bmpBuf, { rectangle: { left: leftX, top: botY, width: widthW, height: Math.min(300 - botY, 180) } });
                       const tT = rT.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
                       const tB = rB.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
-                      const hasPlus = /\+|қўш|qosh/i.test(tT) || /\+|қўш|qosh/i.test(tB) || /[сc]$/i.test(tT);
-                      const opSign = hasPlus ? '+' : '-';
+                      const hasPlus = /\+|[қкk][ўоu]ш|qosh|qush|plus|пл[юu]с/i.test(tT) || /\+|[қкk][ўоu]ш|qosh|qush|plus|пл[юu]с/i.test(tB) || /[сc]$/i.test(tT);
+                      const hasMinus = /[-—–=]|ай[ррл]|ayir|olish|minus|м[инu]нус/i.test(tT) || /[-—–=]|ай[ррл]|ayir|olish|minus|м[инu]нус/i.test(tB);
+                      const opSign = hasPlus ? '+' : (hasMinus ? '-' : (is100px ? '-' : '+'));
                       const combined = `${tT} ${opSign} ${tB}`.trim();
                       const ans = this.evaluateExpression(combined, true);
                       if (ans !== null) { calculated = ans; break; }
