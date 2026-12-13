@@ -19,13 +19,13 @@ const B_END = '(?:$|\\s|[^а-яА-Яўқғҳa-zA-Z0-9])';
 const ONES: Ones[] = [
   { val: 9, regex: new RegExp(`${B_START}(?:(?:т[ўоoy]|ту|то|[ўоoy]{1,2})?ққ?[инuй]?з|тўққиз|токкиз|туққиз|тоққиз|ўкқиз|ўўкқиз|туққ|тоққ|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm)${B_END}`, 'i') },
   { val: 8, regex: new RegExp(`${B_START}(?:[сcёеэўu]?[аоa]?кк?[инuй]?з|соки|сисий|кк?[инuй]з|sakkiz|cakkiz|cakk|cakkm|carkns|carkis|taggns|taggis|takkins|sakkins|cakkns|arru|arrue|carru)${B_END}`, 'i') },
-  { val: 7, regex: new RegExp(`${B_START}(?:[еэaа]?тт[инuй]?с?|ет|эт|ettu|etti|yetti|ett|eTt|eTT|etta|vuetta|uetta|реленетти|релен|еленетти|rb|pb|r6|tb|et|ltte|ltti|ltii|ltt|itte|ete|eTE|yete|yiet|yietmd)${B_END}`, 'i') },
+  { val: 7, regex: new RegExp(`${B_START}(?:[еэaа]?тт[инuй]?с?|ет|эт|peta|petta|petti|ettu|etti|yetti|ett|eTt|eTT|etta|vuetta|uetta|реленетти|релен|еленетти|rb|pb|r6|tb|et|ltte|ltti|ltii|ltt|itte|ete|eTE|yete|yiet|yietmd)${B_END}`, 'i') },
   { val: 6, regex: new RegExp(`${B_START}(?:олт[инuй]?|олты|бодти|бодт|olti|ontu|onTn|ofit|ofity|ofitys|sify|ofty|ofti|otli)${B_END}`, 'i') },
-  { val: 5, regex: new RegExp(`${B_START}(?:б[еэe]ш|bey|hey|беи|бане|в5|бваш|бенги|бенг|6esh|besh|6ew)${B_END}`, 'i') },
+  { val: 5, regex: new RegExp(`${B_START}(?:б[еэe]ш|5й|бей|кей|key|bey|hey|беи|бане|в5|бваш|бенги|бенг|6esh|besh|6ew)${B_END}`, 'i') },
   { val: 4, regex: new RegExp(`${B_START}(?:т[ўоoy]?рт?|турт?|торт?|tyra|вўр|вўрт|нвўр|нвўри|to.?rt|tort|typt|topt)${B_END}`, 'i') },
   { val: 3, regex: new RegExp(`${B_START}(?:[уў]ч|у4|y4|uy|uch|yч|yu|уз|уср|учч|yg|yc|yq|yr|yha|yga)${B_END}`, 'i') },
   { val: 2, regex: new RegExp(`${B_START}(?:[инuйaаг][аaкkб]{1,2}[кk][инuй]?|[инuйaаг][аaкkб]{2,}[инuй]?|[инuй]?кк[инuй]?|кки|мики|гибки|уикеи|ййкки|[инuй]нн[инuй]к|[инuй]нн[инuй]кс|ўрикки|урикки|вкки|[инuй]ккu|ukk|ikk|mkk)${B_END}`, 'i') },
-  { val: 1, regex: new RegExp(`${B_START}(?:б[инuй]?р|би|bis|bhc|pae|оир|вир|вр|ўр|5ир|вup|бuр|бирт|6up|6mp|bir|pup|bup|ghlt|glt|gip|bip|ghp|bhp)${B_END}`, 'i') },
+  { val: 1, regex: new RegExp(`${B_START}(?:б[инuй]?р|[инuй]р|lif|би|bis|bhc|pae|оир|вир|вр|ўр|5ир|вup|бuр|бирт|6up|6mp|bir|pup|bup|ghlt|glt|gip|bip|ghp|bhp)${B_END}`, 'i') },
 ];
 
 function paethPredictor(a: number, b: number, c: number): number {
@@ -456,19 +456,39 @@ export class CaptchaSolver {
 
       // Pass 2.5: Ikki qatorli (2-Line Vertical Split) captchalar uchun yuqori va pastki qatorlarni alohida o'qish
       if (calculated === null) {
-        const bmp175 = preprocessMibCaptchaToBmp(imageBuffer, 175, 3);
-        if (bmp175 && bmp175 !== imageBuffer) {
-          const topCrop = cropBmpHalf(bmp175, 'top');
-          const botCrop = cropBmpHalf(bmp175, 'bottom');
-          for (const psm of ['8', '13', '7', '6']) {
-            await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
-            const rTop = await this.worker.recognize(topCrop);
-            const rBot = await this.worker.recognize(botCrop);
-            const tTop = rTop.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
-            const tBot = rBot.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
-            const combined = `${tTop} ${tBot}`.trim();
-            const ans = this.evaluateExpression(combined);
-            if (ans !== null) { calculated = ans; break; }
+        // A) Native raw crop (eng yuqori aniqlik)
+        try {
+          for (const [topH, botY] of [[50, 48], [48, 46], [52, 50]] as const) {
+            for (const psm of ['6', '8', '13']) {
+              await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
+              const rT = await this.worker.recognize(imageBuffer, { rectangle: { left: 0, top: 0, width: 330, height: topH } });
+              const rB = await this.worker.recognize(imageBuffer, { rectangle: { left: 0, top: botY, width: 330, height: 100 - botY } });
+              const tT = rT.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
+              const tB = rB.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
+              const combined = `${tT} - ${tB}`.trim();
+              const ans = this.evaluateExpression(combined);
+              if (ans !== null) { calculated = ans; break; }
+            }
+            if (calculated !== null) break;
+          }
+        } catch { /* ignore */ }
+
+        // B) BMP crop fallback
+        if (calculated === null) {
+          const bmp175 = preprocessMibCaptchaToBmp(imageBuffer, 175, 3);
+          if (bmp175 && bmp175 !== imageBuffer) {
+            const topCrop = cropBmpHalf(bmp175, 'top');
+            const botCrop = cropBmpHalf(bmp175, 'bottom');
+            for (const psm of ['8', '13', '7', '6']) {
+              await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
+              const rTop = await this.worker.recognize(topCrop);
+              const rBot = await this.worker.recognize(botCrop);
+              const tTop = rTop.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
+              const tBot = rBot.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
+              const combined = `${tTop} - ${tBot}`.trim();
+              const ans = this.evaluateExpression(combined);
+              if (ans !== null) { calculated = ans; break; }
+            }
           }
         }
       }
@@ -529,6 +549,23 @@ export class CaptchaSolver {
               if (ans !== null) { calculated = ans; break; }
             }
             if (calculated !== null) break;
+          }
+        } catch { /* ignore */ }
+      }
+
+      // Pass 6: Multi-Box Line Recognition for complex 100px two-line captchas
+      if (calculated === null && isPng) {
+        try {
+          for (const p of ['8', '13']) {
+            await this.worker.setParameters({ tessedit_pageseg_mode: p as never });
+            const w1 = (await this.worker.recognize(imageBuffer, { rectangle: { left: 0, top: 0, width: 130, height: 48 } })).data?.text?.trim() || '';
+            const w2 = (await this.worker.recognize(imageBuffer, { rectangle: { left: 110, top: 0, width: 130, height: 48 } })).data?.text?.trim() || '';
+            const w3 = (await this.worker.recognize(imageBuffer, { rectangle: { left: 210, top: 0, width: 120, height: 48 } })).data?.text?.trim() || '';
+            const w4 = (await this.worker.recognize(imageBuffer, { rectangle: { left: 0, top: 48, width: 160, height: 50 } })).data?.text?.trim() || '';
+            const w5 = (await this.worker.recognize(imageBuffer, { rectangle: { left: 140, top: 48, width: 190, height: 50 } })).data?.text?.trim() || '';
+            const combined = `${w1} ${w2} ${w3} - ${w4} ${w5}`.replace(/\n+/g, ' ').trim();
+            const ans = this.evaluateExpression(combined);
+            if (ans !== null) { calculated = ans; break; }
           }
         } catch { /* ignore */ }
       }
