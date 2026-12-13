@@ -425,7 +425,8 @@ export class MibEngine {
           .replace(/&[a-z#0-9]+;/gi, ' ')
           .replace(/\s+/g, ' ')
           .trim();
-        this.log(`[http] rad javobi (${postRes.status}, ${ajaxXml.length}B): ${plain.slice(0, 200) || '(matn yo\u02bbq)'}`);
+        const isReloadOnly = /MibCaptcha\.load\(/.test(plain) && plain.length < 200;
+        this.log(`[http] rad (${postRes.status}, ${ajaxXml.length}B): ${isReloadOnly ? 'xabar yo\u02bbq \u2014 mib.uz captchani qayta yukladi' : (plain.slice(0, 200) || '(matn yo\u02bbq)')}`);
       }
       const newCidMatch = ajaxXml.match(/data-sc-captcha="([^"]+)"/i);
       if (newCidMatch) currentCaptchaCid = newCidMatch[1]!;
