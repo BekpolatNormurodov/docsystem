@@ -514,7 +514,21 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         },
       });
       return true;
-    } catch { return false; }
+    } catch (e: any) {
+      log(`${item.pinfl} · ${item.workNumber} ⚠️ SMS kod tekshirish xatosi: ${(e?.message || String(e)).slice(0, 120)}`);
+      return false;
+    }
+  }
+
+  // Bazada kutayotgan (inflight) ishlar uchun yangi kelgan SMS bormi — bo'lsa DARHOL hammasini yutib olamiz!
+  async function drainAllArrived(): Promise<void> {
+    while (inflight.length > 0) {
+      const minMarker = Math.min(...inflight.map((x) => x.markerId));
+      const waitingSms = await prisma.mibSms.count({ where: { id: { gt: minMarker }, consumed: false, code: { not: '' } } });
+      if (waitingSms === 0) break;
+      await drainOldest();
+      engine.sessionLocked = inflight.length > 0;
+    }
   }
 
   // Jimib qolgan SIMni aniqlaydi: eng eski kutayotgan SMS'i odatdagi kelish vaqtidan (median × 3, 30-90 s)
@@ -968,13 +982,16 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   try {
     let noMore = false;
     while (await stillRunning(reportId)) {
-      // 2-bosqich (SMS detal): har siklda ko'pi bilan windowCap() (6) ta urinish bilan SMS oynasini to'ldiramiz
+      // 2-bosqich (SMS detal): avval kelib bo'lgan barcha SMS kodlarni DARHOL tasdiqlaymiz (WAF'ga uchrashidan oldin!)
+      if (inflight.length > 0) await drainAllArrived();
+      // Keyin har siklda ko'pi bilan windowCap() (6) ta urinish bilan SMS oynasini to'ldiramiz
       // (agar bir nechtasi o'tmasa ham 1-bosqich to'xtab qolmaydi, ikkalasi muvozanatli ishlaydi).
       if (cfg.twoPhase && cfg.deepDetail && sims.length) {
         let detailTries = 0;
         while (inflight.length < windowCap() && detailTries < windowCap() && (await stillRunning(reportId))) {
           detailTries += 1;
           const queuedDetail = await searchAndQueue('detail');
+          if (inflight.length > 0) await drainAllArrived();
           if (!queuedDetail) break;
         }
       }
@@ -993,9 +1010,10 @@ export async function runMibReportJob(jobId: number): Promise<void> {
           return executePinflSearchParallel(c);
         }));
         if (inflight.length > 0) {
-        await drainOldest();
-        engine.sessionLocked = inflight.length > 0;
-      }
+          await drainAllArrived();
+          if (inflight.length > 0) await drainOldest();
+          engine.sessionLocked = inflight.length > 0;
+        }
         continue;
       }
       if (inflight.length === 0) {
