@@ -307,14 +307,19 @@ export class MibEngine {
     return new URL(match[1]!, currentUrl).href;
   }
 
-  async getDebtSearchPage(homeHtml: string): Promise<string> {
+  async getDebtSearchPage(homeHtml?: string): Promise<string> {
+    let currentHomeHtml = homeHtml;
+    if (!currentHomeHtml) {
+      const homeRes = await this.request('/home');
+      currentHomeHtml = await homeRes.text();
+    }
     // MIB bosh sahifasida "Қарздорликни текшириш" kartasi silskasini topamiz
-    const links = Array.from(homeHtml.matchAll(/<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi));
+    const links = Array.from(currentHomeHtml.matchAll(/<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi));
     const cardMatch = links.find(m => m[2].includes('Қарздорликни текшириш'));
     
     let rawHref = cardMatch ? cardMatch[1] : null;
     if (!rawHref) {
-      const fallbackMatch = homeHtml.match(/href="([^"]*)"[^>]*>\s*Қарздорликни текшириш/i);
+      const fallbackMatch = currentHomeHtml.match(/href="([^"]*)"[^>]*>\s*Қарздорликни текшириш/i);
       rawHref = fallbackMatch ? fallbackMatch[1]! : 'home';
     }
     if (rawHref.startsWith('./')) rawHref = rawHref.substring(2);
@@ -322,12 +327,11 @@ export class MibEngine {
     let currentUrl = new URL(rawHref, `${this.baseUrl}/home`).href;
     let pageRes = await this.request(currentUrl, { headers: { Referer: `${this.baseUrl}/home` } });
 
-    // MIB Wicket sessiyasi ketma-ket 2-3 marta redirect (302) beradi. Har bir redirect orasida 2 soniyalik tabiatiy pauza beramiz
+    // MIB Wicket sessiyasi ketma-ket 2-3 marta redirect (302) beradi. Har bir redirect ketidan ergashamiz
     for (let redirectCount = 0; redirectCount < 5; redirectCount++) {
       if (!REDIRECTS.includes(pageRes.status)) break;
       const loc = pageRes.headers.get('location');
       if (!loc) break;
-      await sleep(2000); // 2s tabiatiy taymer
       const prevUrl = currentUrl;
       currentUrl = new URL(loc, currentUrl).href;
       pageRes = await this.request(currentUrl, { headers: { Referer: prevUrl } });
@@ -445,7 +449,7 @@ export class MibEngine {
         }
         if (!refreshed && attempt < CAPTCHA_ATTEMPTS) {
           try {
-            currentHtml = await this.getDebtSearchPage(currentHtml);
+            currentHtml = await this.getDebtSearchPage();
             this.log(`[captcha] OCR null bo'ldi -> Wicket sahifasi toza yangilandi (attempt ${attempt}/${CAPTCHA_ATTEMPTS})`);
           } catch (e: any) {
             this.log(`⚠️ Captcha reloadsida xatolik: ${e.message}`);
@@ -546,7 +550,7 @@ export class MibEngine {
       // har bir muvaffaqiyatsiz urinishdan keyin toza fresh GET session (home -> debt search) orqali toza form listener olinadi.
       if (attempt < CAPTCHA_ATTEMPTS) {
         try {
-          currentHtml = await this.getDebtSearchPage(currentHtml);
+          currentHtml = await this.getDebtSearchPage();
         } catch (e: any) {
           this.log(`⚠️ Qidiruv sahifasini toza yangilashda xatolik: ${e.message}`);
         }

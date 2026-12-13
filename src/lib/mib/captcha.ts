@@ -170,8 +170,8 @@ export class CaptchaSolver {
     if (/^(?:ўрсбен|сбен)$/i.test(tLower)) return 15;
     if (/^(?:ўрта)$/i.test(tLower)) return 14;
 
-    if (/(?:йигирма|йигир|иеирма|иигирма|yigirma|играет|пая|fea|дигиома|шиғиома|йирир|ййрарма|машинага)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|торт|тут|турк|беш|олти|онги|онти|етти|саккиз|тўққиз)/i.test(token)) return 20;
-    if (/(?:ўн|он|ун|уни|ўни|энг|ўзан|ри|on|yn|yн|ўр|ўрс|ўрз|ўрт|ўнн|ўнг|ўнa)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|торт|тут|турк|беш|олти|онги|онти|етти|саккиз|тўққиз)/i.test(token)) return 10;
+    if (/(?:йигирма|йигир|иеирма|иигирма|yigirma|дигиома|шиғиома)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|торт|тут|турк|беш|олти|онги|онти|етти|саккиз|тўққиз)/i.test(token)) return 20;
+    if (/(?:ўн|он|ун|уни|ўни|ўнн|ўнг|ўнa)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|торт|тут|турк|беш|олти|онги|онти|етти|саккиз|тўққиз)/i.test(token)) return 10;
 
     for (const one of ONES) {
       if (one.regex.test(token)) {
@@ -240,7 +240,7 @@ export class CaptchaSolver {
       const token = tokens[i]!;
       if (/^(?:ай[инu]р[инu]ш|ayirish|ол[инu]ш|olish|м[инu]нус|minus|қўш[инu]ш|qoshish|qushish|пл[юu]с|plus)$/i.test(token)) continue;
 
-      const isTens = new RegExp(`${B_START}(?:ўн|он|ун|уни|ўни|энг|ўзан|ри|on|yn|yн|йигирма|й?[инuй]г[инuй]рма|йигир|иеирма|иигирма|yigirma|играет|пая|fea|дигиома|шиғиома|йирир|ййрарма|машинага|ўттиз|оттиз|қирқ|еллик|олтмиш|етмиш|саксон|тўқсон)${B_END}`, 'i').test(token) && !/(?:тўрт|турт|торт|тут|турк)/i.test(token);
+      const isTens = new RegExp(`${B_START}(?:ўн|он|ун|уни|ўни|on|yn|yн|йигирма|й?[инuй]г[инuй]рма|йигир|иеирма|иигирма|yigirma|дигиома|шиғиома|ўттиз|оттиз|қирқ|еллик|олтмиш|етмиш|саксон|тўқсон)${B_END}`, 'i').test(token) && !/(?:тўрт|турт|торт|тут|турк)/i.test(token);
       const tensVal = getTensValue(token);
 
       if (isTens) {
@@ -288,10 +288,9 @@ export class CaptchaSolver {
       n2 = parsedNumbers[1]!;
     }
 
-    if (n1 === null || n2 === null) return null;
-
-    // 2-qatorli (100px) captchalarda ikkala qator (n1 va n2) ham toza o'qilgan bo'lishi shart!
-    if (is100px && (parsedNumbers.length < 2 || n1 === null || n2 === null)) return null;
+    // Shovqinli chala matnlarni inkor qilamiz: MIB captchalarida HAR DOIM 2 ta operand (n1 va n2) bo'lishi shart!
+    if (parsedNumbers.length < 2 || n1 === null || n2 === null) return null;
+    if (parsedNumbers.length > 3) return null;
 
     // 2-qatorli (100px) captchalarda 1-son (n1) har doim 10 va undan katta (o'nlik) bo'ladi
     if (is100px && n1 >= 1 && n1 <= 9) {
