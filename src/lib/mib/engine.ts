@@ -118,9 +118,22 @@ export class MibEngine {
     }
   }
 
+  public close(): void {
+    const old = this.dispatcher as { close?: () => Promise<void> } | undefined;
+    this.dispatcher = undefined;
+    this.cookies.clear();
+    this.jsessionid = '';
+    if (old?.close) void old.close().catch(() => {});
+  }
+
   public rotateProxy(newProxyUrl?: string): string | null {
     const nextProxy = newProxyUrl ?? proxyManager.getProxy();
     if (nextProxy) {
+      const old = this.dispatcher as { close?: () => Promise<void> } | undefined;
+      if (old?.close) void old.close().catch(() => {});
+      // Yangi IP ga o'tganda eski JSESSIONID/cookie'lar tozalanadi (IP-sessiya to'qnashuvi bo'lmasin)
+      this.cookies.clear();
+      this.jsessionid = '';
       this.proxyUrl = nextProxy;
       try {
         this.dispatcher = new ProxyAgent(nextProxy);
@@ -201,8 +214,10 @@ export class MibEngine {
       }
       const fullErrStr = `${e?.message || ''} ${e?.cause?.message || ''} ${e?.cause?.cause?.message || ''} ${String(e?.cause || '')} ${String(e)}`;
       const isProxyError = /502|Tunneling|ProxyAgent|ECONNRESET|UND_ERR_ABORTED|fetch failed|ETIMEDOUT|ECONNREFUSED|EHOSTUNREACH/i.test(fullErrStr);
-      if (isProxyError && retryAttempt < 2) {
-        this.log(`⚠️ Proxy tarmoq xatosi (${formatProxyForLog(this.proxyUrl)}): ${e?.message || fullErrStr}. Yangi proksiga avto-otilmoqda...`);
+      // Faqat hali sessiya (cookie) ochilmagan bo'lsa shu yerda proksi almashtirib qayta urinamiz;
+      // aks holda xatoni yuqoriga otamiz — run.ts toza sessiya + yangi proksi bilan qayta ochadi.
+      if (isProxyError && retryAttempt < 2 && this.cookies.size === 0) {
+        this.log(`⚠️ Proxy tarmoq xatosi (${formatProxyForLog(this.proxyUrl)}): ${e?.message || fullErrStr}. Yangi proksiga o'tilmoqda...`);
         this.rotateProxy();
         return this.request(url, options, retryAttempt + 1);
       }
@@ -221,6 +236,8 @@ export class MibEngine {
   }
 
   async initSession(): Promise<{ jsessionid: string; homeHtml: string }> {
+    this.cookies.clear();
+    this.jsessionid = '';
     const res = await this.request('');
     let homeUrl = '/home';
     if (REDIRECTS.includes(res.status)) {

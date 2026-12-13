@@ -861,7 +861,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       // SMS'i kelgan bo'lsa ham «kelmadi» bo'lib buziladi (2026-09-17 audit). Eski sessiyada tugatib olamiz.
       while (inflight.length) await drainOldest();
       if (await tripBreaker(client.id, msg)) return true;
-      try { engine = new MibEngine(cfg.baseUrl, { captcha, log }); await bootSession(); } catch { /* keyingi tick */ }
+      try { engine.close(); engine = new MibEngine(cfg.baseUrl, { captcha, log }); await bootSession(); } catch { /* keyingi tick */ }
       return true;
     }
   }
@@ -916,6 +916,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     LAST_HALT.delete(reportId); // kutish paytida STOP bosilgan bo'lsa «kutilmoqda» belgisi qolib ketmasin
     log(`■ Tugadi · ${processed} ta tekshirildi · ${remainingCnt} qoldi`);
   } finally {
+    engine.close();
     await persistStat(true).catch(() => {});
     await captcha.terminate().catch(() => {});
     RUN_INFO.delete(reportId);
