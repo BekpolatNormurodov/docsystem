@@ -129,7 +129,7 @@ export class MibSecureClient {
         try {
           resData = JSON.parse(resRawText);
         } catch {
-          if (this.engine.proxyUrl) {
+          if (this.engine.proxyUrl && !this.engine.sessionLocked) {
             const msg = `⚠️ Proxy IP rate-limited/blocked (${formatProxyForLog(this.engine.proxyUrl)})! Proksi almashtirilmoqda...`;
             console.log(`[mib] ${msg}`);
             try { (this.engine as any).log?.(msg); } catch { /* ignore */ }
@@ -138,17 +138,25 @@ export class MibSecureClient {
             await this.handshake();
             continue;
           }
+          if (this.engine.sessionLocked) {
+            if (this.engine.proxyUrl) proxyManager.reportRateLimit(this.engine.proxyUrl);
+            throw new Error('WAF/Rate-limit (sessionLocked — inflight SMS himoyalangan)');
+          }
           return null;
         }
 
         if (resData.error) {
           if (resData.error === 'sc_rate_limited') {
             const waitSec = Math.max(10, resData.retryAfter || 15);
+            if (this.engine.sessionLocked) {
+              if (this.engine.proxyUrl) proxyManager.reportRateLimit(this.engine.proxyUrl, waitSec * 1000);
+              throw new Error(`WAF sc_rate_limited (${waitSec}s, sessionLocked)`);
+            }
             if (this.engine.proxyUrl) {
               const msg = `⚠️ Proxy IP rate-limited (${formatProxyForLog(this.engine.proxyUrl)})! Proksi zudlik bilan almashtirilmoqda...`;
               console.log(`[mib] ${msg}`);
               try { (this.engine as any).log?.(msg); } catch { /* ignore */ }
-              proxyManager.reportRateLimit(this.engine.proxyUrl);
+              proxyManager.reportRateLimit(this.engine.proxyUrl, waitSec * 1000);
               this.engine.rotateProxy();
             } else {
               const msg = `⏸ MIB serveri Rate Limit berdi! ${waitSec} soniya (${Math.ceil(waitSec / 60)} daqiqa) avto-kutish...`;

@@ -174,8 +174,8 @@ export function MibDashboard({ reportId, reseed, variant = 'konveyer', onChanged
 
   useEffect(() => {
     if (!report?.autoRun) return;
-    // 15 soniyada bir marta fon yangilanishi (ustma-ust tushmaydi; jonli log/progress MibMonitor'da har 2s).
-    const t = setInterval(() => void load(true), 15_000);
+    // 5 soniyada bir marta yengil fon yangilanishi (inflightRef ustma-ust tushishdan himoyalaydi).
+    const t = setInterval(() => void load(true), 5_000);
     return () => clearInterval(t);
   }, [report?.autoRun, load]);
 
@@ -252,18 +252,18 @@ export function MibDashboard({ reportId, reseed, variant = 'konveyer', onChanged
   const totalCases = stats?.totalCases ?? 0;
   const checked = (stats?.status.DONE ?? 0) + (stats?.status.CLEAN ?? 0);
   const failedCount = stats?.status.FAILED ?? 0;
-  // 2 bosqich ko'rsatkichlari (Sozlamalarda yoqilgan bo'lsa): ro'yxati olinmagan · detali kutilayotgan · bizniki ishlar.
+  // 2 bosqich ko'rsatkichlari: qat'iy kesishmaydigan (disjoint) hisob — listed + awaiting + failed + pendingNew === total.
   const phase = useMemo(() => {
-    let pendingNew = 0, awaiting = 0, oursTotal = 0, oursDetailed = 0, listed = 0;
+    let pendingNew = 0, awaiting = 0, failed = 0, oursTotal = 0, oursDetailed = 0, listed = 0;
     for (const c of clients) {
       const queued = c.status === 'PENDING' || c.status === 'RUNNING';
       if (c.status === 'DONE' || c.status === 'CLEAN') listed += 1;
-      let miss = false;
-      for (const k of c.cases) if (k.isTargetFirm) { oursTotal += 1; if (k.detailFetchedAt) oursDetailed += 1; else miss = true; }
-      if (queued && !c.checkedAt) pendingNew += 1;
-      else if ((queued && !!c.checkedAt) || (c.status === 'DONE' && miss)) awaiting += 1;
+      else if (c.status === 'FAILED') failed += 1;
+      else if (queued && !c.checkedAt) pendingNew += 1;
+      else if (queued && !!c.checkedAt) awaiting += 1;
+      for (const k of c.cases) if (k.isTargetFirm) { oursTotal += 1; if (k.detailFetchedAt) oursDetailed += 1; }
     }
-    return { total: clients.length, listed, pendingNew, awaiting, oursTotal, oursDetailed };
+    return { total: clients.length, listed, pendingNew, awaiting, failed, oursTotal, oursDetailed };
   }, [clients]);
   // Xato sabablari (eng ko'pi tepada) — nima uchun osilib qolganini ko'rsatish uchun. Xabardagi
   // o'zgaruvchan qismlar (URL, raqamlar) bir guruhga tushsin deb soddalashtiriladi.
@@ -949,7 +949,7 @@ function LiveProgressCard({
           </span>
           <div>
             <div className="text-sm font-semibold text-emerald-700 dark:text-emerald-300">{t('Avtomator ishlayapti — jonli')}</div>
-            <div className="mt-0.5 text-xs text-muted">{t('mib.uz’dan tekshirilmoqda · natija darhol saqlanadi · sahifa har 3.5 s’da yangilanadi')}</div>
+            <div className="mt-0.5 text-xs text-muted">{t('mib.uz’dan tekshirilmoqda · natija darhol saqlanadi · sahifa har 5 s’da yangilanadi')}</div>
           </div>
         </div>
         <div className="flex items-center gap-3">

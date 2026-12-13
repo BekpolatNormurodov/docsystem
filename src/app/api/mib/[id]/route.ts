@@ -26,7 +26,23 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
   // Faol ishlar (archivedAt IS NULL) — arxivlangan (qayta tekshirishда eski nusxa) jadval/statistikaга kirmasin.
   // Arxivnи mijoz sahifasида «arxiv» toggle ochib ko'radi (ClientDetailFull).
   const clients = await attachJudgesToClients(
-    await prisma.mibClient.findMany({ where: { reportId: id }, orderBy: { id: 'asc' }, include: { cases: { where: { archivedAt: null } } } }),
+    await prisma.mibClient.findMany({
+      where: { reportId: id },
+      orderBy: { id: 'asc' },
+      select: {
+        id: true, rowNo: true, pinfl: true, fio: true, firm: true, ishRaqami: true,
+        holat: true, region: true, status: true, attempts: true, fio2: true,
+        totalDebt: true, error: true, checkedAt: true,
+        cases: {
+          where: { archivedAt: null },
+          select: {
+            id: true, workNumber: true, personFullName: true, firmName: true, firmInn: true, isTargetFirm: true,
+            executorDept: true, courtOrgan: true, courtDocNumber: true, totalAmount: true, mainDebt: true,
+            remainingDebt: true, bankName: true, decisions: true, detailFetchedAt: true, error: true,
+          },
+        },
+      },
+    }),
   );
   const stats = computeStats(clients);
   // «Holat» + date-range filter options.

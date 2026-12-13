@@ -14,7 +14,23 @@ export const dynamic = 'force-dynamic';
 export async function GET(_req: NextRequest) {
   await requireAccess('mib-report');
   const t = getT();
-  const all = await prisma.mibClient.findMany({ orderBy: { id: 'asc' }, include: { cases: { where: { archivedAt: null }, orderBy: { id: 'asc' } } } });
+  const all = await prisma.mibClient.findMany({
+    orderBy: { id: 'asc' },
+    select: {
+      id: true, rowNo: true, pinfl: true, fio: true, firm: true, ishRaqami: true,
+      holat: true, region: true, status: true, attempts: true, fio2: true,
+      totalDebt: true, error: true, checkedAt: true,
+      cases: {
+        where: { archivedAt: null },
+        orderBy: { id: 'asc' },
+        select: {
+          id: true, workNumber: true, personFullName: true, firmName: true, firmInn: true, isTargetFirm: true,
+          executorDept: true, courtOrgan: true, courtDocNumber: true, totalAmount: true, mainDebt: true,
+          remainingDebt: true, bankName: true, decisions: true, detailFetchedAt: true, error: true,
+        },
+      },
+    },
+  });
 
   const byPinfl = new Map<string, (typeof all)[number]>();
   for (const c of all) {

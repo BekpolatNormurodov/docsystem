@@ -363,6 +363,10 @@ export async function runMibReportJob(jobId: number): Promise<void> {
 
   // ── SIMlar ────────────────────────────────────────────────────────────────
   let sims: ActiveSim[] = await getActiveSims().catch(() => []);
+  if (cfg.twoPhase && cfg.deepDetail && sims.length > 0) {
+    const moved = await requeueMissingDetail(reportId).catch(() => 0);
+    if (moved > 0) log(`↻ ${moved} ta detalsiz mijoz 2-bosqich navbatiga birlashtirildi`);
+  }
   const simStat = new Map<string, MibSimStat>();
   const saved = await loadSimStat(reportId);
   const since = saved?.since ?? Date.now();
@@ -454,14 +458,12 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     const attemptNo = cliAttempt.get(clientId) ?? 1;
     const m = cliMeta.get(clientId) ?? { cases: 0, ours: 0, other: 0 };
     if (bad && attemptNo < MAX_SMS_ATTEMPTS) {
-      // Biror SMS kelmadi — mijozni QAYTA NAVBATGA (PENDING). Ishlar o'chiriladi (qayta urinishда
-      // dublikat bo'lmasin). «attempts asc» tartibi tufayli qolganlari tugagach qayta olinadi.
-      // Detali tortilgan ishlar saqlanadi — qayta urinishda ular SMS'siz qayta ishlatiladi (DETAIL_REUSE_MS).
-      await prisma.mibCase.deleteMany({ where: { clientId, archivedAt: null, detailFetchedAt: null } });
+      // Biror SMS kelmadi — mijozni QAYTA NAVBATGA (PENDING).
+      // MUHIM: 1-bosqichda olingan MibCase qatorlarini O'CHIRMAYMIZ (aks holda jami ishlar soni sakraydi
+      // va 2-bosqich qidiruvi bu mijozni ko'rmay qoladi); syncClientCases workNumber bo'yicha joyida yangilaydi.
       await prisma.mibClient.update({ where: { id: clientId }, data: { status: 'PENDING', error: `SMS kelmadi — qayta urinadi (${attemptNo}/${MAX_SMS_ATTEMPTS})` } });
       log(`${pinfl} ↻ SMS kelmadi — qayta navbatga (${attemptNo}/${MAX_SMS_ATTEMPTS})`);
     } else {
-      // Oldingi urinishdagi «qayta urinadi (n/3)» xatosi qolib ketmasin — sahifa «to'xtab qolgan» ko'rinardi.
       await prisma.mibClient.update({ where: { id: clientId }, data: { status: 'DONE', checkedAt: new Date(), error: bad ? 'Baʼzi SMS kelmadi — detal toʻliq emas' : null } });
       log(`${pinfl} ✓ ${m.cases} ijro · bizniki ${m.ours}${bad ? ' · baʼzi SMS kelmadi' : ''}`);
     }
@@ -675,18 +677,175 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     return true; // STOP bosilgan bo'lsa asosiy sikl `stillRunning` orqali o'zi chiqadi
   }
 
-  // Multi-Worker Parallel PINFL Pipeline: har bir parallel so'rov o'zining shaxsiy MibEngine va sticky proxy si bilan ishlaydi
-  async function executePinflSearchParallel(client: { id: number; pinfl: string; attempts?: number | null; checkedAt?: Date | null }): Promise<boolean> {
+  // Mijozning mib.uz'dan qaytgan ijro ishlarini bazaga TEZ va YO'QOTISHSIZ (batch createMany + joyida update) saqlash.
+  // Har ishga 2 tadan ketma-ket query yuborish va detalsiz ishlarni o'chirib-qayta-yozish o'rniga:
+  //   • yangi ishlar bitta `createMany` bilan yoziladi;
+  //   • mavjud ishlar (`workNumber` bo'yicha) ID va ma'lumotini yo'qotmay joyida yangilanadi.
+  async function syncClientCases(
+    clientId: number,
+    rawCases: { workNumber: string; creditor?: string | null; monitoringUrl?: string | null }[],
+    listOnly: boolean,
+  ): Promise<{ total: number; ours: number; other: number; reused: number; ourItems: { workNumber: string; monitoringUrl: string; caseId: number }[] }> {
+    const uniqCases: typeof rawCases = [];
+    const seenWn = new Set<string>();
+    for (const c of rawCases) {
+      if (!c.workNumber || seenWn.has(c.workNumber)) continue;
+      seenWn.add(c.workNumber);
+      uniqCases.push(c);
+    }
+
+    const existing = await prisma.mibCase.findMany({
+      where: { clientId, archivedAt: null },
+      orderBy: [{ detailFetchedAt: 'desc' }, { id: 'asc' }],
+    });
+    const byWn = new Map<string, (typeof existing)[number]>();
+    const staleIds: number[] = [];
+    for (const row of existing) {
+      if (seenWn.has(row.workNumber) && !byWn.has(row.workNumber)) {
+        byWn.set(row.workNumber, row);
+      } else if (!row.detailFetchedAt) {
+        staleIds.push(row.id);
+      }
+    }
+    if (staleIds.length > 0) {
+      await prisma.mibCase.deleteMany({ where: { id: { in: staleIds } } });
+    }
+
+    const reuseCutoff = Date.now() - DETAIL_REUSE_MS;
+    let ours = 0, other = 0, reused = 0;
+    const ourItems: { workNumber: string; monitoringUrl: string; caseId: number }[] = [];
+    const batchCreate: {
+      clientId: number;
+      workNumber: string;
+      monitoringUrl: string | null;
+      creditor: string | null;
+      firmName: string | null;
+      firmInn: string | null;
+      isTargetFirm: boolean;
+      error: string | null;
+    }[] = [];
+    const updates: Promise<unknown>[] = [];
+
+    for (const c of uniqCases) {
+      const credStr = (c.creditor ?? '').trim();
+      const f0 = resolveCreditor(credStr);
+      const isOurs = credStr === '' ? true : (f0.isTarget || creditorIsOurs(credStr, firmWordsList));
+      const prev = byWn.get(c.workNumber);
+
+      if (prev && prev.detailFetchedAt && prev.detailFetchedAt.getTime() >= reuseCutoff) {
+        if (c.monitoringUrl && c.monitoringUrl !== prev.monitoringUrl) {
+          updates.push(prisma.mibCase.update({ where: { id: prev.id }, data: { monitoringUrl: c.monitoringUrl } }));
+        }
+        if (isOurs || prev.isTargetFirm) ours += 1; else other += 1;
+        reused += 1;
+        continue;
+      }
+
+      const defaultErr = !isOurs
+        ? 'Boshqa kreditor — detal olinmadi'
+        : listOnly
+          ? 'Detal navbatda (2-bosqich)'
+          : (cfg.deepDetail && !sims.length ? 'SMS telefon raqami sozlanmagan' : prev?.error ?? null);
+
+      if (prev) {
+        if (!isOurs) {
+          other += 1;
+          if (prev.error !== defaultErr || (c.monitoringUrl && c.monitoringUrl !== prev.monitoringUrl)) {
+            updates.push(prisma.mibCase.update({ where: { id: prev.id }, data: { monitoringUrl: c.monitoringUrl ?? prev.monitoringUrl, error: defaultErr } }));
+          }
+          continue;
+        }
+        ours += 1;
+        if (!listOnly && cfg.deepDetail && sims.length && c.monitoringUrl) {
+          if (c.monitoringUrl !== prev.monitoringUrl) {
+            updates.push(prisma.mibCase.update({ where: { id: prev.id }, data: { monitoringUrl: c.monitoringUrl } }));
+          }
+          ourItems.push({ workNumber: c.workNumber, monitoringUrl: c.monitoringUrl, caseId: prev.id });
+        } else if (prev.error !== defaultErr || (c.monitoringUrl && c.monitoringUrl !== prev.monitoringUrl)) {
+          updates.push(prisma.mibCase.update({ where: { id: prev.id }, data: { monitoringUrl: c.monitoringUrl ?? prev.monitoringUrl, error: defaultErr } }));
+        }
+        continue;
+      }
+
+      if (!isOurs) {
+        other += 1;
+        batchCreate.push({
+          clientId, workNumber: c.workNumber, monitoringUrl: c.monitoringUrl ?? null,
+          creditor: c.creditor ?? null, firmName: f0.name, firmInn: f0.inn, isTargetFirm: f0.isTarget, error: defaultErr,
+        });
+        continue;
+      }
+
+      ours += 1;
+      if (!listOnly && cfg.deepDetail && sims.length && c.monitoringUrl) {
+        const created = await prisma.mibCase.create({
+          data: {
+            clientId, workNumber: c.workNumber, monitoringUrl: c.monitoringUrl,
+            creditor: c.creditor ?? null, firmName: f0.name, firmInn: f0.inn, isTargetFirm: f0.isTarget,
+          },
+        });
+        ourItems.push({ workNumber: c.workNumber, monitoringUrl: c.monitoringUrl, caseId: created.id });
+      } else {
+        batchCreate.push({
+          clientId, workNumber: c.workNumber, monitoringUrl: c.monitoringUrl ?? null,
+          creditor: c.creditor ?? null, firmName: f0.name, firmInn: f0.inn, isTargetFirm: f0.isTarget, error: defaultErr,
+        });
+      }
+    }
+
+    if (batchCreate.length > 0) await prisma.mibCase.createMany({ data: batchCreate });
+    if (updates.length > 0) await Promise.all(updates);
+    return { total: uniqCases.length, ours, other, reused, ourItems };
+  }
+
+  // 1-bosqich uchun qayta ishlatiladigan (warm) sessiyalar puli: har PINFLda noldan TLS + initSession + close
+  // qilish o'rniga har slot o'z sticky proxy + JSESSIONID + /sc ECDH kalitini 35 so'rov / 15 daqiqagacha saqlaydi.
+  const STEP1_SLOTS = 8;
+  const step1Pool: { engine: MibEngine | null }[] = Array.from({ length: STEP1_SLOTS }, () => ({ engine: null }));
+
+  async function prepareSlotDebtPage(slotIdx: number): Promise<{ engine: MibEngine; debtPageHtml: string }> {
+    const slot = step1Pool[slotIdx]!;
+    if (!slot.engine) {
+      slot.engine = new MibEngine(cfg.baseUrl, { captcha, log, proxyUrl: proxyManager.getProxy() });
+    }
+    const eng = slot.engine;
+    if (eng.needsSessionRefresh()) {
+      if (eng.jsessionid) eng.rotateProxy();
+      const { homeHtml } = await eng.initSession();
+      const debtPageHtml = await eng.getDebtSearchPage(homeHtml);
+      if (!/id="tab_pinfl"|Wicket\.Ajax/i.test(debtPageHtml)) {
+        eng.rotateProxy();
+        const fresh = await eng.initSession();
+        return { engine: eng, debtPageHtml: await eng.getDebtSearchPage(fresh.homeHtml) };
+      }
+      return { engine: eng, debtPageHtml };
+    }
+    const homeHtml = await eng.request('/home').then((r) => r.text());
+    const debtPageHtml = await eng.getDebtSearchPage(homeHtml);
+    if (!/id="tab_pinfl"|Wicket\.Ajax/i.test(debtPageHtml)) {
+      eng.rotateProxy();
+      const fresh = await eng.initSession();
+      return { engine: eng, debtPageHtml: await eng.getDebtSearchPage(fresh.homeHtml) };
+    }
+    return { engine: eng, debtPageHtml };
+  }
+
+  // Multi-Worker Parallel PINFL Pipeline: har slot o'zining warm MibEngine va sticky proxy sessiyasini qayta ishlatadi
+  async function executePinflSearchParallel(
+    client: { id: number; pinfl: string; attempts?: number | null; checkedAt?: Date | null },
+    slotIdx: number,
+  ): Promise<boolean> {
     await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'RUNNING' } }).catch(() => {});
-    const localEngine = new MibEngine(cfg.baseUrl, { captcha, log, proxyUrl: proxyManager.getProxy() });
     try {
-      const { homeHtml } = await localEngine.initSession();
-      const debtPageHtml = await localEngine.getDebtSearchPage(homeHtml);
+      const { engine: localEngine, debtPageHtml } = await prepareSlotDebtPage(slotIdx);
       const search = await localEngine.searchDebtsByPinfl(client.pinfl, debtPageHtml);
-      
+
       if (!search.success) {
         const currentAttempts = (client.attempts ?? 0) + 1;
         const reason = search.message || 'qidiruv muvaffaqiyatsiz';
+        if (/WAF|proxy|timeout|socket|network|401|429|403|502|503|rate|ECONNRESET|ETIMEDOUT|blok/i.test(reason)) {
+          localEngine.rotateProxy();
+        }
         const exhausted = currentAttempts >= 4;
         if (exhausted) {
           log(`${client.pinfl} ✗ FAILED (${currentAttempts}/4 urinish) · ${reason}`);
@@ -701,44 +860,37 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       consecErrIds = [];
       if (!search.cases || search.cases.length === 0) {
         log(`${client.pinfl} — MIBda qarzi yoʻq`);
-        await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'CLEAN', fio2: search.fio || null, totalDebt: search.totalDebt || null, currentDebt: search.currentDebt || null, checkedAt: new Date(), error: null } });
+        await prisma.mibClient.update({
+          where: { id: client.id },
+          data: { status: 'CLEAN', attempts: 0, fio2: search.fio || null, totalDebt: search.totalDebt || null, currentDebt: search.currentDebt || null, checkedAt: new Date(), error: null },
+        });
+        await bump();
         return true;
       }
 
-      await prisma.mibClient.update({ where: { id: client.id }, data: { fio2: search.fio || null, totalDebt: search.totalDebt || null, currentDebt: search.currentDebt || null } });
-      const fresh = await prisma.mibCase.findMany({
-        where: { clientId: client.id, archivedAt: null, detailFetchedAt: { gte: new Date(Date.now() - DETAIL_REUSE_MS) } },
-        orderBy: { detailFetchedAt: 'desc' },
+      const synced = await syncClientCases(client.id, search.cases, true);
+      // MONOTONIK STATE: bizniki ish topilsa va 2-bosqich yoqilgan bo'lsa — DONE emas, to'g'ridan-to'g'ri
+      // 2-bosqich PENDING (checkedAt != null, attempts: 0) qilinadi! DONE raqami hech qachon -1 ga qaytmaydi!
+      const needStep2 = synced.ours > 0 && cfg.twoPhase && cfg.deepDetail && sims.length > 0;
+      await prisma.mibClient.update({
+        where: { id: client.id },
+        data: {
+          fio2: search.fio || null,
+          totalDebt: search.totalDebt || null,
+          currentDebt: search.currentDebt || null,
+          status: needStep2 ? 'PENDING' : 'DONE',
+          attempts: 0,
+          checkedAt: new Date(),
+          error: needStep2 ? 'Roʻyxat olindi — detal navbatda' : null,
+        },
       });
-      const reuse = new Map<string, (typeof fresh)[number]>();
-      const liveWns = new Set(search.cases.map((c) => c.workNumber));
-      for (const r of fresh) if (liveWns.has(r.workNumber) && !reuse.has(r.workNumber)) reuse.set(r.workNumber, r);
-      const keepIds = [...reuse.values()].map((r) => r.id);
-      await prisma.mibCase.deleteMany({ where: { clientId: client.id, archivedAt: null, id: { notIn: keepIds } } });
-      
-      let ours = 0, other = 0;
-      for (const c of search.cases) {
-        const credStr = (c.creditor ?? '').trim();
-        const f0 = resolveCreditor(credStr);
-        const isOurs = credStr === '' ? true : (f0.isTarget || creditorIsOurs(credStr, firmWordsList));
-        const prev = reuse.get(c.workNumber);
-        if (prev) {
-          await prisma.mibCase.updateMany({ where: { id: prev.id }, data: { monitoringUrl: c.monitoringUrl ?? prev.monitoringUrl } });
-          if (isOurs || prev.isTargetFirm) ours += 1; else other += 1;
-          continue;
-        }
-        const caseRow = await prisma.mibCase.create({ data: { clientId: client.id, workNumber: c.workNumber, monitoringUrl: c.monitoringUrl ?? null, creditor: c.creditor ?? null, firmName: f0.name, firmInn: f0.inn, isTargetFirm: f0.isTarget } });
-        if (!isOurs) { other += 1; await prisma.mibCase.updateMany({ where: { id: caseRow.id }, data: { error: 'Boshqa kreditor — detal olinmadi' } }); continue; }
-        ours += 1;
-        await prisma.mibCase.updateMany({ where: { id: caseRow.id }, data: { error: 'Detal navbatda (2-bosqich)' } });
-      }
-
-      await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'DONE', checkedAt: new Date(), error: ours ? 'Roʻyxat olindi — detal navbatda' : null } });
-      log(`${client.pinfl} ≡ ${search.cases.length} ijro · bizniki ${ours} (roʻyxat)`);
+      log(`${client.pinfl} ≡ ${synced.total} ijro · bizniki ${synced.ours} (${needStep2 ? '2-bosqich navbatga' : 'yakunlandi'})`);
+      if (!needStep2) await bump();
       return true;
     } catch (e: any) {
       const msg = e?.message || String(e);
       log(`${client.pinfl} ✗ ${msg.slice(0, 160)}`);
+      step1Pool[slotIdx]?.engine?.rotateProxy();
       const currentAttempts = (client.attempts ?? 0) + 1;
       const isTransient = /WAF|proxy|timeout|socket|network|fetch failed|UND_ERR|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|aborted|401|429|403|502|503/i.test(msg);
       const keepPending = isTransient && currentAttempts < 4;
@@ -752,8 +904,6 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         },
       });
       return true;
-    } finally {
-      localEngine.close();
     }
   }
 
@@ -773,12 +923,19 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     // so'ng eng uzoq kutgan mijozlar tartibida olinadi (bitta qiyin PINFLda tiqilib qolmaslik uchun).
     const order = [{ attempts: 'asc' as const }, { checkedAt: 'asc' as const }, { id: 'asc' as const }];
     const client = mode === 'list'
-      ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))
-        ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order }))
+      ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', checkedAt: null, attempts: 0 }, orderBy: [{ id: 'asc' }] }))
+        ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', checkedAt: null }, orderBy: order }))
       : mode === 'detail'
-        ? (await prisma.mibClient.findFirst({ where: { reportId, status: { in: ['DONE', 'PENDING'] }, attempts: { lt: MAX_DETAIL_ATTEMPTS }, cases: { some: { isTargetFirm: true, detailFetchedAt: null, archivedAt: null } } }, orderBy: order }))
-          ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))
-          ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order }))
+        ? await prisma.mibClient.findFirst({
+            where: {
+              reportId,
+              status: { in: ['PENDING', 'DONE'] },
+              checkedAt: { not: null },
+              attempts: { lt: MAX_DETAIL_ATTEMPTS },
+              cases: { some: { isTargetFirm: true, detailFetchedAt: null, archivedAt: null } },
+            },
+            orderBy: order,
+          })
         : (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))
           ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order }));
     if (!client) return false;
@@ -816,9 +973,15 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         const currentAttempts = (client.attempts ?? 0) + 1;
         const reason = search.message || 'qidiruv muvaffaqiyatsiz';
         const exhausted = currentAttempts >= 4;
+        const hasStep1List = !!client.checkedAt;
         if (exhausted) {
-          log(`${client.pinfl} ✗ FAILED (${currentAttempts}/4 urinish) · ${reason}`);
-          await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'FAILED', attempts: currentAttempts, checkedAt: new Date(), error: reason.slice(0, 180) } });
+          if (hasStep1List) {
+            log(`${client.pinfl} · 2-bosqich urinish tugadi (${currentAttempts}/4) — 1-bosqich roʻyxati saqlandi · ${reason}`);
+            await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'DONE', attempts: currentAttempts, error: `Detal olinmadi (${currentAttempts}/4): ${reason}`.slice(0, 180) } });
+          } else {
+            log(`${client.pinfl} ✗ FAILED (${currentAttempts}/4 urinish) · ${reason}`);
+            await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'FAILED', attempts: currentAttempts, checkedAt: new Date(), error: reason.slice(0, 180) } });
+          }
         } else {
           log(`↻ ${client.pinfl} · PENDING (${currentAttempts}/4) · ${reason}`);
           // 1-bosqich muvaffaqiyatsiz bo'lsa checkedAt=null qoladi (2-bosqichga soxta o'tmasin).
@@ -851,55 +1014,21 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         await bump(); return true;
       }
       await prisma.mibClient.update({ where: { id: client.id }, data: { fio2: search.fio || null, totalDebt: search.totalDebt || null, currentDebt: search.currentDebt || null } });
-      // Shu ijro raqami uchun YAQINDA (DETAIL_REUSE_MS ichida) tortilgan detal bo'lsa — qayta SMS so'ramaymiz,
-      // o'sha qatorni saqlaymiz. Qayta tekshiruvda (masalan 2026-12-01: 2-sahifadagi ishlar tushib qolgan
-      // 444 mijoz) SMS faqat YANGI chiqqan ishlarga ketadi. Qolgan faol qatorlar o'chiriladi (arxivga tegilmaydi).
-      const fresh = await prisma.mibCase.findMany({
-        where: { clientId: client.id, archivedAt: null, detailFetchedAt: { gte: new Date(Date.now() - DETAIL_REUSE_MS) } },
-        orderBy: { detailFetchedAt: 'desc' },
-      });
-      const reuse = new Map<string, (typeof fresh)[number]>();
-      const liveWns = new Set(search.cases.map((c) => c.workNumber));
-      for (const r of fresh) if (liveWns.has(r.workNumber) && !reuse.has(r.workNumber)) reuse.set(r.workNumber, r);
-      const keepIds = [...reuse.values()].map((r) => r.id);
-      await prisma.mibCase.deleteMany({ where: { clientId: client.id, archivedAt: null, id: { notIn: keepIds } } });
-      let ours = 0, other = 0, reused = 0;
-      const ourItems: { workNumber: string; monitoringUrl: string; caseId: number }[] = [];
-      for (const c of search.cases) {
-        // Kreditor null/bo'sh bo'lsa (Step10 parse aniqlay olmadi — masalan «Ундирувчи» sanog'i ish
-        // sonига mos kelmay hammasi null bo'lib qolган) — EHTIYOT uchun BIZNIKI deb chuqur tortamiz.
-        // Aks holda parse xatosi tufayli bizning firma ishi jimgina «boshqa» bo'lib tushib qolardi
-        // (2026-09-17 audit). resolveCreditor Step19 detalида aniq hal qiladi (isTargetFirm).
-        const credStr = (c.creditor ?? '').trim();
-        // KLASSIFIKATSIYA — ISHONCHLI Step10 (qidiruv natijasi) MASKASIDAN, resolveCreditor (mask-aware).
-        // Step19 detali ba'zан banner/slogan bilan buzilib, kreditor bo'sh bo'lardi → ours ish «Davlat»
-        // bo'lib qolardi (2026-09-17: BRIGHT ishi Davlat bo'lib ketgan). Endi Step19 FAQAT ijrochi/summa
-        // detali uchun; firma/isTargetFirm bu yerda, maskadan aniqlanadi va Step19'да O'ZGARMAYDI.
-        const f0 = resolveCreditor(credStr);
-        // Chuqur tortish qarori — kengroq (recall): resolveCreditor target desa YOKI creditorIsOurs desa,
-        // YOKI mask bo'sh (fail-safe). Klassifikatsiya baribir maskadan aniq bo'ladi.
-        const isOurs = credStr === '' ? true : (f0.isTarget || creditorIsOurs(credStr, firmWordsList));
-        const prev = reuse.get(c.workNumber);
-        if (prev) {
-          // Detal tayyor — faqat yangi monitoring havolasini yozamiz (detal maydonlari o'zgarmaydi).
-          await prisma.mibCase.updateMany({ where: { id: prev.id }, data: { monitoringUrl: c.monitoringUrl ?? prev.monitoringUrl } });
-          if (isOurs || prev.isTargetFirm) ours += 1; else other += 1;
-          reused += 1;
-          continue;
-        }
-        const caseRow = await prisma.mibCase.create({ data: { clientId: client.id, workNumber: c.workNumber, monitoringUrl: c.monitoringUrl ?? null, creditor: c.creditor ?? null, firmName: f0.name, firmInn: f0.inn, isTargetFirm: f0.isTarget } });
-        if (!isOurs) { other += 1; await prisma.mibCase.updateMany({ where: { id: caseRow.id }, data: { error: 'Boshqa kreditor — detal olinmadi' } }); continue; }
-        ours += 1;
-        if (listOnly) await prisma.mibCase.updateMany({ where: { id: caseRow.id }, data: { error: 'Detal navbatda (2-bosqich)' } });
-        else if (cfg.deepDetail && sims.length && c.monitoringUrl) ourItems.push({ workNumber: c.workNumber, monitoringUrl: c.monitoringUrl, caseId: caseRow.id });
-        else if (cfg.deepDetail && !sims.length) await prisma.mibCase.updateMany({ where: { id: caseRow.id }, data: { error: 'SMS telefon raqami sozlanmagan' } });
-      }
+      const synced = await syncClientCases(client.id, search.cases, listOnly);
+      const { ours, other, reused, ourItems } = synced;
       if (listOnly) {
-        // 1-bosqich: ro'yxat saqlandi. Bizniki ishi bo'lsa — detal keyin (navbat oxirida) tortiladi.
-        await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'DONE', checkedAt: new Date(), error: ours ? 'Roʻyxat olindi — detal navbatda' : null } });
-        log(`${client.pinfl} ≡ ${search.cases.length} ijro · bizniki ${ours} (roʻyxat)`);
-        await bump();
-        // mib.uz'ni tez-tez urmaslik uchun kichik oraliq; parallel rejimda (SMS ham ketyapti) qisqaroq.
+        const needStep2 = ours > 0 && cfg.twoPhase && cfg.deepDetail && sims.length > 0;
+        await prisma.mibClient.update({
+          where: { id: client.id },
+          data: {
+            status: needStep2 ? 'PENDING' : 'DONE',
+            attempts: 0,
+            checkedAt: new Date(),
+            error: needStep2 ? 'Roʻyxat olindi — detal navbatda' : null,
+          },
+        });
+        log(`${client.pinfl} ≡ ${synced.total} ijro · bizniki ${ours} (${needStep2 ? '2-bosqich navbatga' : 'yakunlandi'})`);
+        if (!needStep2) await bump();
         await sleep(inflight.length ? 400 : 1200);
         return true;
       }
@@ -960,12 +1089,13 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       const currentAttempts = (client.attempts ?? 0) + 1;
       const isTransient = /WAF|proxy|timeout|socket|network|fetch failed|UND_ERR|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|aborted|401|429|403|502|503/i.test(msg);
       const keepPending = isTransient && currentAttempts < 4;
+      const hasStep1List = !!client.checkedAt;
       await prisma.mibClient.update({
         where: { id: client.id },
         data: {
-          status: keepPending ? 'PENDING' : 'FAILED',
-          error: msg.slice(0, 180),
-          ...(keepPending ? {} : { checkedAt: new Date() }),
+          status: keepPending ? 'PENDING' : hasStep1List ? 'DONE' : 'FAILED',
+          error: (keepPending ? msg : hasStep1List ? `Detal olinmadi (${currentAttempts}/4): ${msg}` : msg).slice(0, 180),
+          ...(keepPending || hasStep1List ? {} : { checkedAt: new Date() }),
         }
       });
       // Sessiyani ALMASHTIRISHDAN OLDIN «uchishдаги» ishларни tugatamiz: ularning verify-formasi ESKI
@@ -996,18 +1126,18 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         }
       }
 
-      // 1-bosqich (ro'yxat): 8 talik parallel oqimda yangi PENDING mijozlar olinadi
+      // 1-bosqich (ro'yxat): warm sessiyalar puli orqali parallel yangi PENDING mijozlar olinadi
       const pendingBatch = await prisma.mibClient.findMany({
         where: { reportId, status: 'PENDING', checkedAt: null },
         orderBy: [{ attempts: 'asc' }, { id: 'asc' }],
-        take: 8,
+        take: STEP1_SLOTS,
       });
 
       if (pendingBatch.length > 0) {
-        log(`⚡️ 8 ta PINFL parallel (staggered delay bilan) ishga tushirilmoqda...`);
+        log(`⚡️ ${pendingBatch.length} ta PINFL parallel (warm sessiya bilan) ishga tushirilmoqda...`);
         await Promise.all(pendingBatch.map(async (c, idx) => {
           if (idx > 0) await sleep(idx * 250);
-          return executePinflSearchParallel(c);
+          return executePinflSearchParallel(c, idx);
         }));
         if (inflight.length > 0) {
           await drainAllArrived();
@@ -1043,6 +1173,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     log(`■ Tugadi · ${processed} ta tekshirildi · ${remainingCnt} qoldi`);
   } finally {
     engine.close();
+    for (const s of step1Pool) s.engine?.close();
     await persistStat(true).catch(() => {});
     await (captcha as { terminate?: () => Promise<void> }).terminate?.().catch(() => {});
     RUN_INFO.delete(reportId);

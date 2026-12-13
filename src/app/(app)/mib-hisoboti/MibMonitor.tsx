@@ -70,15 +70,17 @@ type useTFn = ReturnType<typeof useT>;
 
 // ── 2 BOSQICH ko'rsatkichi: 1) Ro'yxat (SMS'siz) → 2) Detal (SMS bilan). Dashboard va monitor ikkalasida.
 // Qaysi bosqich ishlayotgani, har birida nechta bajarilgani va nechta qolgani bir qarashda ko'rinadi.
-export interface PhaseInfo { total: number; listed: number; pendingNew: number; awaiting: number; oursTotal: number; oursDetailed: number; running: boolean }
+export interface PhaseInfo { total: number; listed: number; pendingNew: number; awaiting: number; failed?: number; oursTotal: number; oursDetailed: number; running: boolean }
 export function PhaseSteps({ p }: { p: PhaseInfo }) {
   const t = useT();
   const s1Done = p.pendingNew === 0;
   const s1Active = p.running && !s1Done;
-  const s2Done = s1Done && p.awaiting === 0 && p.oursTotal === p.oursDetailed;
+  const s2Done = s1Done && p.awaiting === 0;
   // PARALLEL: detal ro'yxat tugashini kutmaydi — detal kutayotgan ish bo'lsa ikkala bosqich bir vaqtda ishlaydi.
   const s2Active = p.running && !s2Done && (s1Done || p.awaiting > 0);
-  const pct1 = p.total ? Math.min(100, Math.round(((p.total - p.pendingNew) / p.total) * 1000) / 10) : 0;
+  const step1Passed = p.listed + p.awaiting;
+  const failedCnt = p.failed ?? 0;
+  const pct1 = p.total ? Math.min(100, Math.round((step1Passed / p.total) * 1000) / 10) : 0;
   const pct2 = p.oursTotal ? Math.min(100, Math.round((p.oursDetailed / p.oursTotal) * 1000) / 10) : 0;
   const Step = ({ no, title, sub, active, done, pct, main, rest, bar }: { no: number; title: string; sub: string; active: boolean; done: boolean; pct: number; main: React.ReactNode; rest: React.ReactNode; bar: string }) => (
     <div className={cx('relative flex-1 rounded-xl border p-3.5 transition-colors', active ? 'border-brand-500 bg-brand-500/5 ring-2 ring-brand-500/15' : done ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-line bg-surface')}>
@@ -107,8 +109,8 @@ export function PhaseSteps({ p }: { p: PhaseInfo }) {
   return (
     <div className="flex flex-col items-stretch gap-2 md:flex-row md:items-center">
       <Step no={1} title={t('1-bosqich · Roʻyxat')} sub={t('SMS’siz: har mijozning ijro ishlari roʻyxati')} active={s1Active} done={s1Done} pct={pct1}
-        main={<>{n(p.total - p.pendingNew)} <span className="text-sm font-normal text-muted">/ {n(p.total)} {t('mijoz')}</span></>}
-        rest={s1Done ? t('Hamma mijozning roʻyxati olingan') : <>{n(p.listed)} {t('yakunlandi')} + {n(p.awaiting)} {t('detalda')} · {t('qoldi')}: <b className="text-fg">{n(p.pendingNew)}</b></>}
+        main={<>{n(step1Passed)} <span className="text-sm font-normal text-muted">/ {n(p.total)} {t('mijoz')}</span></>}
+        rest={s1Done ? t('Hamma mijozning roʻyxati olingan') : <>{n(p.listed)} {t('yakunlandi')} + {n(p.awaiting)} {t('detalda')}{failedCnt > 0 ? <> · <span className="text-rose-600 dark:text-rose-300">{n(failedCnt)} {t('xato')}</span></> : null} · {t('qoldi')}: <b className="text-fg">{n(p.pendingNew)}</b></>}
         bar={s1Done ? 'bg-emerald-500' : 'bg-brand-500'} />
       <svg className="mx-auto h-5 w-5 shrink-0 rotate-90 text-muted md:rotate-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12h14M13 6l6 6-6 6" /></svg>
       <Step no={2} title={t('2-bosqich · Detal')} sub={t('SMS bilan: bizniki ishlarning summa, ijrochi, sud, bank')} active={s2Active} done={s2Done} pct={pct2}
@@ -315,7 +317,7 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
         )}
 
         {mon?.phase?.twoPhase && pr && (
-          <PhaseSteps p={{ total: pr.total, listed: pr.checked, pendingNew: mon.phase.pendingNew, awaiting: mon.phase.awaiting, oursTotal: mon.phase.oursTotal, oursDetailed: mon.phase.oursDetailed, running: !!mon.active }} />
+          <PhaseSteps p={{ total: pr.total, listed: pr.checked, pendingNew: mon.phase.pendingNew, awaiting: mon.phase.awaiting, failed: pr.failed, oursTotal: mon.phase.oursTotal, oursDetailed: mon.phase.oursDetailed, running: !!mon.active }} />
         )}
 
         {/* ── Telefon: ikkala SIM bitta telefonda — slot tartibida yonma-yon, har SMS uchun jonli taymer ─── */}

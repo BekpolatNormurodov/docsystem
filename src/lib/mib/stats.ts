@@ -1,12 +1,25 @@
 // Aggregate a report's clients+cases into monitoring statistics (status breakdown, per-firm case
 // counts + debt sums). Money fields are space-grouped strings on mib.uz → parse before summing.
-import type { MibCase, MibClient } from '@prisma/client';
 
 export const parseMoney = (s: string | null | undefined): number => {
   if (!s) return 0;
   const n = Number(String(s).replace(/[^\d.,-]/g, '').replace(/\s+/g, '').replace(',', '.'));
   return Number.isFinite(n) ? n : 0;
 };
+
+export interface StatCaseInput {
+  detailFetchedAt: Date | string | null;
+  isTargetFirm: boolean;
+  firmName: string | null;
+  firmInn: string | null;
+  remainingDebt: string | null;
+}
+
+export interface StatClientInput {
+  id: number;
+  status: string;
+  cases: StatCaseInput[];
+}
 
 export interface MibStats {
   total: number;
@@ -19,7 +32,7 @@ export interface MibStats {
   ourRemainingDebt: number;   // FAQAT bizning firma ishlari qoldiq qarzi (yonida ko'rsatiladi)
 }
 
-export function computeStats(clients: (MibClient & { cases: MibCase[] })[]): MibStats {
+export function computeStats(clients: StatClientInput[]): MibStats {
   const status: Record<string, number> = {};
   let withCases = 0;
   let totalCases = 0;

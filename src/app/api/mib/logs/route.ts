@@ -34,11 +34,11 @@ export async function GET(req: NextRequest) {
     // Tezlik: oxirgi 15 daqiqada tekshirilgan mijozlar (pauza/restart ham hisobga kiradi — haqiqiy sur'at).
     prisma.mibClient.count({ where: { reportId: report, status: { in: ['DONE', 'CLEAN'] }, checkedAt: { gte: new Date(Date.now() - 15 * 60_000) } } }).catch(() => 0),
     getSavedSimStat(report),
-    // 2 bosqich ko'rsatkichlari:
-    // 1-bosqich (ro'yxat olinmagan): PENDING/RUNNING va checkedAt IS NULL (vaqtinchalik WAF/tarmoq xatosida attempts > 0 bo'lsa ham 1-bosqichda qoladi).
-    // 2-bosqich (detal kutilayotgan): ro'yxati olingan (checkedAt NOT NULL) va hali PENDING/RUNNING yoki detalsiz bizniki ishi bor.
+    // 2 bosqich ko'rsatkichlari (o'zaro kesishmaydigan to'plamlar: yakunlandi + detalda + ro'yxat kutyapti + xato = jami):
+    // 1-bosqich (ro'yxat olinmagan): PENDING/RUNNING va checkedAt IS NULL.
+    // 2-bosqich (detal kutilayotgan): PENDING/RUNNING va checkedAt IS NOT NULL.
     prisma.mibClient.count({ where: { reportId: report, status: { in: ['PENDING', 'RUNNING'] }, checkedAt: null } }).catch(() => 0),
-    prisma.mibClient.count({ where: { reportId: report, OR: [{ status: { in: ['PENDING', 'RUNNING'] }, checkedAt: { not: null } }, { status: 'DONE', cases: { some: { isTargetFirm: true, detailFetchedAt: null, archivedAt: null } } }] } }).catch(() => 0),
+    prisma.mibClient.count({ where: { reportId: report, status: { in: ['PENDING', 'RUNNING'] }, checkedAt: { not: null } } }).catch(() => 0),
     prisma.mibCase.count({ where: { client: { reportId: report }, isTargetFirm: true, archivedAt: null } }).catch(() => 0),
     prisma.mibCase.count({ where: { client: { reportId: report }, isTargetFirm: true, archivedAt: null, detailFetchedAt: { not: null } } }).catch(() => 0),
   ]);
