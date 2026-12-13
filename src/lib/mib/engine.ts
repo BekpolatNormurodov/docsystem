@@ -379,6 +379,8 @@ export class MibEngine {
     let currentHtml = debtPageHtml;
     let lastBaseUrl = '';
     let lastCleanAjaxUrl = '';
+    let lastFormId = 'id9';
+    let lastButtonId = 'ida';
 
     for (let attempt = 1; attempt <= CAPTCHA_ATTEMPTS; attempt++) {
       const baseMatch = currentHtml.match(/Wicket\.Ajax\.baseUrl="([^"]*)";/);
@@ -388,8 +390,12 @@ export class MibEngine {
       // Exact PINFL tab container check (div id="tab_pinfl")
       const tabPinflBlockMatch = currentHtml.match(/<div[^>]*id="tab_pinfl"[\s\S]*?<form[^>]*>[\s\S]*?<\/form>/i);
       const tabHtml = tabPinflBlockMatch ? tabPinflBlockMatch[0] : currentHtml;
-      const formId = (tabHtml.match(/<form[^>]*id="([^"]+)"/i) || [])[1] || 'id9';
-      const buttonId = (tabHtml.match(/<button[^>]*id="([^"]+)"/i) || [])[1] || 'ida';
+      const parsedFormId = (tabHtml.match(/<form[^>]*id="([^"]+)"/i) || [])[1];
+      const parsedButtonId = (tabHtml.match(/<button[^>]*id="([^"]+)"/i) || [])[1];
+      const formId = parsedFormId || lastFormId;
+      const buttonId = parsedButtonId || lastButtonId;
+      if (parsedFormId) lastFormId = parsedFormId;
+      if (parsedButtonId) lastButtonId = parsedButtonId;
 
       let ajaxUrl: string | null = null;
       const allMatches = Array.from(currentHtml.matchAll(/Wicket\.Ajax\.ajax\(\{"u":"([^"]+)".*?"c":"([^"]+)"/g));
