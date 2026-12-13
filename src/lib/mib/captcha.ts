@@ -160,7 +160,7 @@ export class CaptchaSolver {
     if (/^(?:699|699a|69a|69)$/i.test(tLower)) return 5;
     if (/^(?:—?ғўкбкиз|ғўккиз|—?ғўққиз|ғўққиз|ўкбкиз|ўккиз|туққиз|туққис|тўққис|тўккис|тоққис|узўққиз|ўзўққиз)$/i.test(tLower)) return 9;
     if (/^(?:саккис|сакис|соккис|сокис|саккыс|сзкис|ақкиз|ақкис)$/i.test(tLower)) return 8;
-    if (/^(?:уни|ўни|ўнеbir|ўнебир|ўнеби|ўнеб)$/i.test(tLower)) return 11;
+    if (/^(?:уни|ўни|ўнеbir|ўнебир|ўнеби|ўneб|vht|pht|ph)$/i.test(tLower)) return 11;
     if (/^(?:йирир|йирирм|дигиома|шиғиома|пая|fea|ййрарма|машинага)$/i.test(tLower)) return 20;
 
     if (/^(?:vuetta|vuette|vuetti|uetta)$/i.test(token)) return 17;
