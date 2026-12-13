@@ -384,9 +384,19 @@ export class MibEngine {
       const isWafStatus = postRes.status === 401 || postRes.status === 429 || postRes.status === 403;
       const isWafHtml = ajaxXml.includes('<!DOCTYPE') || ajaxXml.includes('<html') || ajaxXml.includes('Access Denied');
       if (isWafStatus || isWafHtml) {
-        const why = isWafStatus ? `HTTP ${postRes.status}` : 'HTML block';
+        const ra = postRes.headers.get('retry-after');
+        let retryMs: number | undefined;
+        if (ra) {
+          const sec = Number(ra.trim());
+          if (Number.isFinite(sec) && sec > 0) retryMs = (sec + 5) * 1000;
+          else {
+            const dt = Date.parse(ra);
+            if (Number.isFinite(dt) && dt > Date.now()) retryMs = dt - Date.now() + 5000;
+          }
+        }
+        const why = isWafStatus ? `HTTP ${postRes.status}${ra ? `, Retry-After: ${ra}` : ''}` : 'HTML block';
         this.log(`⚠️ MIB WAF Rate-Limit (${why}) · ${formatProxyForLog(this.proxyUrl)} damga olindi`);
-        if (this.proxyUrl) proxyManager.reportRateLimit(this.proxyUrl);
+        if (this.proxyUrl) proxyManager.reportRateLimit(this.proxyUrl, retryMs);
         this.rotateProxy();
         throw new Error(`MIB WAF Rate-Limit (${why})`);
       }

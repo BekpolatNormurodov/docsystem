@@ -139,13 +139,14 @@ export class ProxyService {
     const ep = this.endpoints.find(x => x.url === proxyUrl);
     if (ep) {
       ep.rateLimitCount++;
-      // Exponential backoff: 15m → 30m → 60m (max 60m)
-      const mult = Math.min(4, Math.pow(2, Math.min(ep.rateLimitCount - 1, 2)));
-      const dur = benchMs ?? 15 * 60 * 1000 * mult;
+      // Agar server Retry-After bersa aynan o'sha vaqt; bo'lmasa aqlli fallback: 2m → 5m → 15m
+      const fallbackMins = ep.rateLimitCount === 1 ? 2 : ep.rateLimitCount === 2 ? 5 : 15;
+      const dur = benchMs && benchMs > 0 ? Math.min(benchMs, 60 * 60 * 1000) : fallbackMins * 60 * 1000;
       ep.benchedUntil = Date.now() + dur;
       this.scheduleSave();
       const st = this.getStats();
-      console.warn(`[ProxyService] ${formatProxyForLog(proxyUrl)} RATE-LIMITED (#${ep.rateLimitCount}) → ${Math.round(dur / 60000)}m dam (sog'lom: ${st.healthy}/${st.total})`);
+      const label = dur < 120_000 ? `${Math.round(dur / 1000)}s` : `${Math.round(dur / 60000)}m`;
+      console.warn(`[ProxyService] ${formatProxyForLog(proxyUrl)} RATE-LIMITED (#${ep.rateLimitCount}) → ${label} dam (sog'lom: ${st.healthy}/${st.total})`);
     }
   }
 
