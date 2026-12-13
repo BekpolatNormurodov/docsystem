@@ -9,6 +9,18 @@ export class SmartProxyManager {
     return proxyService.getProxy();
   }
 
+  public acquireProxy(): string | null {
+    return proxyService.acquireProxy();
+  }
+
+  public markInUse(proxyUrl: string | null | undefined): void {
+    proxyService.markInUse(proxyUrl);
+  }
+
+  public releaseProxy(proxyUrl: string | null | undefined): void {
+    proxyService.releaseProxy(proxyUrl);
+  }
+
   public reportSuccess(proxyUrl: string, bytes?: number): void {
     proxyService.reportSuccess(proxyUrl, bytes);
   }

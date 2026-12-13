@@ -108,8 +108,9 @@ export class MibEngine {
     const useProxy = opts.useProxy ?? true;
     if (opts.proxyUrl !== undefined) {
       this.proxyUrl = opts.proxyUrl;
+      if (this.proxyUrl) proxyManager.markInUse(this.proxyUrl);
     } else if (useProxy) {
-      this.proxyUrl = proxyManager.getProxy();
+      this.proxyUrl = proxyManager.acquireProxy();
     }
 
     if (this.proxyUrl) {
@@ -143,11 +144,27 @@ export class MibEngine {
     this.secureClient = null;
     this.cookies.clear();
     this.jsessionid = '';
+    if (this.proxyUrl) {
+      proxyManager.releaseProxy(this.proxyUrl);
+      this.proxyUrl = null;
+    }
     if (old?.close) void old.close().catch(() => {});
   }
 
   public rotateProxy(newProxyUrl?: string): string | null {
-    const nextProxy = newProxyUrl ?? proxyManager.getProxy();
+    if (this.sessionLocked) {
+      this.log('🔒 Sessiya qulflangan (inflight SMS bor) — IP va JSESSIONID oʻzgarishsiz qoldi');
+      return this.proxyUrl;
+    }
+    const prevProxy = this.proxyUrl;
+    let nextProxy: string | null;
+    if (newProxyUrl !== undefined) {
+      nextProxy = newProxyUrl;
+      if (nextProxy) proxyManager.markInUse(nextProxy);
+    } else {
+      nextProxy = proxyManager.acquireProxy();
+    }
+    if (prevProxy) proxyManager.releaseProxy(prevProxy);
     if (nextProxy) {
       const old = this.dispatcher as { close?: () => Promise<void> } | undefined;
       if (old?.close) void old.close().catch(() => {});
@@ -258,6 +275,12 @@ export class MibEngine {
   }
 
   async initSession(): Promise<{ jsessionid: string; homeHtml: string }> {
+    // QAT'IY HIMOYA: Step-2 da SMS kutilayotgan bo'lsa (sessionLocked=true), mavjud JSESSIONID va cookie'larni BUZMAYMIZ!
+    if (this.sessionLocked && this.jsessionid) {
+      const homeRes = await this.request('/home');
+      const homeHtml = await homeRes.text();
+      return { jsessionid: this.jsessionid, homeHtml };
+    }
     this.cookies.clear();
     this.jsessionid = '';
     this.secureClient = null;

@@ -16,6 +16,7 @@ export function formatProxyForLog(url: string | null | undefined): string {
 export class ProxyService {
   private providers: Map<string, ProxyProvider> = new Map();
   private endpoints: ProxyEndpoint[] = [];
+  private inUse: Map<string, number> = new Map();
 
   constructor() {
     // Register default Webshare provider
@@ -111,26 +112,51 @@ export class ProxyService {
       return chosen.url;
     }
 
+    // Prefer IPs not currently mounted on any active MibEngine slot (Step-1 / Step-2 isolation)
+    const free = available.filter(ep => (this.inUse.get(ep.url) ?? 0) === 0);
+    const candidates = free.length > 0 ? free : available;
+
     // Sort by failure count asc, then lastUsed asc
-    available.sort((a, b) => {
+    candidates.sort((a, b) => {
       if (a.failCount !== b.failCount) return a.failCount - b.failCount;
       return a.lastUsed - b.lastUsed;
     });
 
     // Pick randomly from top 20% available for even distribution
-    const topPoolSize = Math.max(1, Math.floor(available.length * 0.2));
+    const topPoolSize = Math.max(1, Math.floor(candidates.length * 0.2));
     const randomIndex = Math.floor(Math.random() * topPoolSize);
-    const selected = available[randomIndex]!;
+    const selected = candidates[randomIndex]!;
 
     selected.lastUsed = now;
     return selected.url;
+  }
+
+  public acquireProxy(providerName?: string): string | null {
+    const url = this.getProxy(providerName);
+    if (url) this.markInUse(url);
+    return url;
+  }
+
+  public markInUse(proxyUrl: string | null | undefined): void {
+    if (!proxyUrl) return;
+    this.inUse.set(proxyUrl, (this.inUse.get(proxyUrl) ?? 0) + 1);
+  }
+
+  public releaseProxy(proxyUrl: string | null | undefined): void {
+    if (!proxyUrl) return;
+    const cur = this.inUse.get(proxyUrl) ?? 0;
+    if (cur <= 1) this.inUse.delete(proxyUrl);
+    else this.inUse.set(proxyUrl, cur - 1);
   }
 
   public reportSuccess(proxyUrl: string, bytes?: number): void {
     const ep = this.endpoints.find(x => x.url === proxyUrl);
     if (ep) {
       ep.successCount++;
-      if (ep.failCount > 0) ep.failCount = Math.max(0, ep.failCount - 1);
+      if (ep.failCount > 0) {
+        ep.failCount = Math.max(0, ep.failCount - 1);
+        this.scheduleSave();
+      }
       if (bytes) ep.bytesTransferred = (ep.bytesTransferred || 0) + bytes;
     }
   }

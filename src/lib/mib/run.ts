@@ -806,7 +806,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   async function prepareSlotDebtPage(slotIdx: number): Promise<{ engine: MibEngine; debtPageHtml: string }> {
     const slot = step1Pool[slotIdx]!;
     if (!slot.engine) {
-      slot.engine = new MibEngine(cfg.baseUrl, { captcha, log, proxyUrl: proxyManager.getProxy() });
+      slot.engine = new MibEngine(cfg.baseUrl, { captcha, log });
     }
     const eng = slot.engine;
     if (eng.needsSessionRefresh()) {
@@ -1001,8 +1001,8 @@ export async function runMibReportJob(jobId: number): Promise<void> {
             log(`⚠️ Yangi sessiyani boshlashda xato: ${e.message}`);
           }
           if (await tripBreaker(client.id, reason)) return true;
-        } else {
-          // Captcha o'qilmagan bo'lsa ham kelgusi PINFL uchun fresh search page holatini ta'minlaymiz
+        } else if (inflight.length === 0) {
+          // Faqat inflight SMS YO'Q paytida toza sessiya ochamiz (inflight bor bo'lsa JSESSIONID saqlanadi!)
           try { await bootSession(); } catch { /* ignore */ }
         }
         await bump(); return true;
