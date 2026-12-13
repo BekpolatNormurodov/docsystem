@@ -21,7 +21,7 @@ const ONES: Ones[] = [
   { val: 8, regex: new RegExp(`${B_START}(?:[сcёеэўu]?[аоa]?кк?[инuй]?з|соки|сисий|кк?[инuй]з|sakkiz|cakkiz|cakk|cakkm|carkns|carkis|taggns|taggis|takkins|sakkins|cakkns|arru|arrue|carru)${B_END}`, 'i') },
   { val: 7, regex: new RegExp(`${B_START}(?:[еэaаж]?[ет][ттинuй]{1,2}[инuйс]?|ери|жети|ет|эт|97т[инuй]?|peta|petta|petti|ettu|etti|yetti|ett|eTt|eTT|etta|vuetta|uetta|реленетти|релен|еленетти|rb|pb|r6|tb|et|ltte|ltti|ltii|ltt|itte|ete|eTE|yete|yiet|yietmd)${B_END}`, 'i') },
   { val: 6, regex: new RegExp(`${B_START}(?:олт[инuй]?|олты|бодти|бодт|olti|ontu|onTn|ofit|ofity|ofitys|sify|ofty|ofti|otli)${B_END}`, 'i') },
-  { val: 5, regex: new RegExp(`${B_START}(?:б[еэe]ш|5й|бей|кей|key|bey|hey|беи|бане|в5|бваш|бенги|бенг|6esh|besh|6ew)${B_END}`, 'i') },
+  { val: 5, regex: new RegExp(`${B_START}(?:[бкk][еэe]ш|5й|бей|кей|key|bey|hey|беи|бане|в5|бваш|бенги|бенг|6esh|besh|6ew)${B_END}`, 'i') },
   { val: 4, regex: new RegExp(`${B_START}(?:т[ўоoy]?рт?|турт?|торт?|tyra|вўр|вўрт|нвўр|нвўри|to.?rt|tort|typt|topt)${B_END}`, 'i') },
   { val: 3, regex: new RegExp(`${B_START}(?:[уў]ч|у4|y4|uy|uch|yч|yu|уз|уср|учч|yg|yc|yq|yr|yha|yga)${B_END}`, 'i') },
   { val: 2, regex: new RegExp(`${B_START}(?:[инuйaаг][аaкkб]{1,2}[кk][инuй]?|[инuйaаг][аaкkб]{2,}[инuй]?|[инuй]?кк[инuй]?|кки|мики|гибки|уикеи|ййкки|[инuй]нн[инuй]к|[инuй]нн[инuй]кс|ўрикки|урикки|вкки|[инuй]ккu|ukk|ikk|mkk)${B_END}`, 'i') },
