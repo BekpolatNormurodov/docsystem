@@ -93,6 +93,8 @@ type Filters = typeof emptyFilters;
 // Kesim tabi → uni filtrlaydigan maydon (kesim qatorini bosganda).
 const FILTER_KEY: Record<Dim | 'modda', 'region' | 'dept' | 'judge' | 'bank' | 'firm' | 'modda'> = { region: 'region', hudud: 'dept', sudya: 'judge', bank: 'bank', firma: 'firm', modda: 'modda' };
 
+const DASH_CACHE = new Map<string, any>();
+
 // ── component ────────────────────────────────────────────────────────────────
 export function MibDashboard({ reportId, reseed, variant = 'konveyer', onChanged, clientHrefBase, aggregate = false }: {
   reportId: number;
@@ -135,20 +137,45 @@ export function MibDashboard({ reportId, reseed, variant = 'konveyer', onChanged
   const [monitorOpen, setMonitorOpen] = useState(false);
   const [twoPhase, setTwoPhase] = useState(false);
 
-  const load = useCallback(async () => {
-    const j = await jget(aggregate ? '/api/mib/all' : `/api/mib/${reportId}`);
+  const inflightRef = useRef<AbortController | null>(null);
+  const applyData = useCallback((j: any) => {
     setReport(j.report ?? null); setClients(j.clients ?? []); setStats(j.stats ?? null);
     setHolatValues(j.holatValues ?? []);
     setSentRange(j.sentDateRange ?? { min: null, max: null });
     setHalt(j.halt ?? null);
     setTwoPhase(!!j.twoPhase);
     if (j.report?.statusFilter != null) setStatusFilter(j.report.statusFilter);
-  }, [reportId, aggregate]);
-  useEffect(() => { void load(); }, [load]);
+  }, []);
+
+  const load = useCallback(async (bg = false) => {
+    const url = aggregate ? '/api/mib/all' : `/api/mib/${reportId}`;
+    if (!bg) {
+      const cached = DASH_CACHE.get(url);
+      if (cached) applyData(cached);
+    }
+    if (bg && inflightRef.current) return; // oldingi fon so'rovi hali tugamagan — ustma-ust yubormaymiz
+    inflightRef.current?.abort();
+    const ac = new AbortController();
+    inflightRef.current = ac;
+    try {
+      const r = await fetch(url, { cache: 'no-store', signal: ac.signal });
+      const j = await r.json().catch(() => ({}));
+      if (ac.signal.aborted) return;
+      DASH_CACHE.set(url, j);
+      applyData(j);
+    } catch { /* abort yoki tarmoq xatosi */ } finally {
+      if (inflightRef.current === ac) inflightRef.current = null;
+    }
+  }, [reportId, aggregate, applyData]);
+  useEffect(() => {
+    void load(false);
+    return () => { inflightRef.current?.abort(); inflightRef.current = null; };
+  }, [load]);
 
   useEffect(() => {
     if (!report?.autoRun) return;
-    const t = setInterval(() => void load(), 3500);
+    // 15 soniyada bir marta fon yangilanishi (ustma-ust tushmaydi; jonli log/progress MibMonitor'da har 2s).
+    const t = setInterval(() => void load(true), 15_000);
     return () => clearInterval(t);
   }, [report?.autoRun, load]);
 
