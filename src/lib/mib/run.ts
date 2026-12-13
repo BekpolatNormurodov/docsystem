@@ -344,7 +344,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       LAST_HALT.delete(reportId);
       await prisma.mibReport.update({ where: { id: reportId }, data: { autoRun: false, runJobId: null } }).catch(() => {});
       await prisma.job.update({ where: { id: jobId }, data: { status: 'DONE', message: 'Toʻxtatildi' } }).catch(() => {});
-      await captcha.terminate().catch(() => {}); ACTIVE.delete(reportId); return;
+      await (captcha as { terminate?: () => Promise<void> }).terminate?.().catch(() => {}); ACTIVE.delete(reportId); return;
     }
   }
 
@@ -1044,7 +1044,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   } finally {
     engine.close();
     await persistStat(true).catch(() => {});
-    await captcha.terminate().catch(() => {});
+    await (captcha as { terminate?: () => Promise<void> }).terminate?.().catch(() => {});
     RUN_INFO.delete(reportId);
     writeRuntimeSnapshot(reportId, true);
     ACTIVE.delete(reportId);
