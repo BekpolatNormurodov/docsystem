@@ -489,15 +489,15 @@ export class MibEngine {
         const why = isReloadOnly ? 'xabar yoʻq — mib.uz captchani qayta yukladi' : (plain.slice(0, 160) || '(matn yoʻq)');
         this.log(`${httpHead} ✗ ${why}`);
       }
-      // Captcha rad etilsa (masalan OCR xatosi), xuddi shu HTTP Session (JSESSIONID) va xuddi shu Proxy IP saqlanib qoladi!
-      // Wicket formasi yangidan yuklanadi (refresh), lekin IP yoki cookie umuman o'zgarmaydi.
+      // Captcha rad etilganda MIB AJAX ichida javob tariqasida yangi Wicket component XML beradi.
+      // 1134B holati va 2404B eskirgan Wicket listener holatlarini 100% bartaraf etish uchun
+      // har bir muvaffaqiyatsiz urinishdan keyin toza fresh GET session (home -> debt search) orqali toza form listener olinadi.
       if (attempt < CAPTCHA_ATTEMPTS) {
         try {
-          const homeRes = await this.request('/home');
-          const homeHtml = await homeRes.text();
-          currentHtml = await this.getDebtSearchPage(homeHtml);
+          const freshSess = await this.initSession();
+          currentHtml = await this.getDebtSearchPage(freshSess.homeHtml);
         } catch (e: any) {
-          this.log(`⚠️ Qidiruv sahifasini yangilashda xatolik: ${e.message}`);
+          this.log(`⚠️ Qidiruv sahifasini toza yangilashda xatolik: ${e.message}`);
         }
       }
       await sleep(1000);
