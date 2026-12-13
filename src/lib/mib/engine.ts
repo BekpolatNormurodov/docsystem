@@ -608,20 +608,28 @@ export class MibEngine {
       }
       const errHtml = await postRes.text();
       this.log(`[captcha] 2-bosqich (Monitoring SMS) captcha javobi (${secureCode}) MIB tomonidan rad etildi ✗ (Attempt ${attempt}/${CAPTCHA_ATTEMPTS})`);
-      const newBaseMatch = errHtml.match(/Wicket\.Ajax\.baseUrl="([^"]*)";/);
-      if (newBaseMatch && newBaseMatch[1]) {
-        baseUrl = newBaseMatch[1]!;
+
+      // MIB 2-bosqich monitoring formasi rad etilganda sahifa component tree eskiradi.
+      // Rad etilgandan keyin monitoring URL ni qayta yuklab, toza captcha CID va action URL o'rnatamiz
+      if (attempt < CAPTCHA_ATTEMPTS) {
+        try {
+          const freshRes = await this.request(monitoringUrl);
+          html = await freshRes.text();
+          const newBaseMatch = html.match(/Wicket\.Ajax\.baseUrl="([^"]*)";/);
+          if (newBaseMatch && newBaseMatch[1]) baseUrl = newBaseMatch[1]!;
+          const freshFormMatch = html.match(/<form[^>]*id="pinfl_form"[\s\S]*?<\/form>/i);
+          const freshFormHtml = freshFormMatch ? freshFormMatch[0] : html;
+          const freshActionMatch = freshFormHtml.match(/<form[^>]*action="([^"]*)"/i);
+          if (freshActionMatch && freshActionMatch[1]) formActionUrl = new URL(freshActionMatch[1]!, `${this.baseUrl}/${baseUrl}`).href;
+          currentCaptchaCid = (freshFormHtml.match(/data-sc-captcha="([^"]+)"/i) || [])[1];
+          const freshCaptchaMatch = freshFormHtml.match(/<img[^>]*alt="Защитный код"[^>]*src="([^"]+)"/i)
+            || freshFormHtml.match(/<img[^>]*src="([^"]*antiCache=[^"]*)"/i)
+            || freshFormHtml.match(/<img[^>]*src="([^"]*captcha[^"]*)"/i);
+          if (freshCaptchaMatch) currentCaptchaImg = new URL(freshCaptchaMatch[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
+        } catch (e: any) {
+          this.log(`⚠️ Monitoring sahifasini yangilashda xatolik: ${e.message}`);
+        }
       }
-      const newAction = errHtml.match(/<form[^>]*action="([^"]*)"/i);
-      if (newAction && newAction[1]) {
-        formActionUrl = new URL(newAction[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
-      }
-      const newCid = errHtml.match(/data-sc-captcha="([^"]+)"/i);
-      if (newCid) currentCaptchaCid = newCid[1]!;
-      const newImg = errHtml.match(/<img[^>]*alt="Защитный код"[^>]*src="([^"]+)"/i)
-        || errHtml.match(/src="([^"]*antiCache=[^"]*)"/i)
-        || errHtml.match(/src="([^"]*captcha[^"]*)"/i);
-      if (newImg) currentCaptchaImg = new URL(newImg[1]!.replace(/&amp;/g, '&'), formActionUrl).href;
       await sleep(1000);
     }
     throw new Error(`Monitoring captcha ${CAPTCHA_ATTEMPTS} marta urinishda ham yechilmadi.`);
