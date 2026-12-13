@@ -149,11 +149,13 @@ export class CaptchaSolver {
   parseSingleNumber(token: string | null): number | null {
     if (!token) return null;
     token = token.trim();
-    if (/^\d+$/.test(token)) {
+    const tLower = token.toLowerCase();
+
+    // Numeric digits match only if 1-2 digits and v <= 39, but standalone digits are checked strictly
+    if (/^\d{1,2}$/.test(token)) {
       const v = parseInt(token, 10);
       if (v >= 0 && v <= 39) return v;
     }
-    const tLower = token.toLowerCase();
     if (/^(?:699|699a|69a|69)$/i.test(tLower)) return 5;
     if (/^(?:—?ғўкбкиз|ғўккиз|ўкбкиз|ўккиз)$/i.test(tLower)) return 9;
     if (/^(?:уни|ўни)$/i.test(tLower)) return 11;
@@ -200,11 +202,15 @@ export class CaptchaSolver {
   evaluateExpression(text: string, is100px = false): string | null {
     if (!text) return null;
 
+    // Faqat '=' simvolidan Chap tomondagi matematik ifodani olamiz (tenglikdan keyingi shovqin raqamlarni inkor qilamiz)
+    let cleanText = text.split('=')[0]!.trim();
+    if (!cleanText) cleanText = text;
+
     // Compound word splitter: "ўнтўрт" -> "ўн тўрт", "ўнбеш" -> "ўн беш"
-    let cleanText = text.replace(/(?:ўн|ун|он|ўз|ўзбек)(bir|biri|икки|ики|иши|уч|у4|ул|тўрт|турт|торт|тут|турк|беш|6еш|бей|олти|олты|онги|етти|этти|ети|саккиз|сакиз|тўққиз|тўккиз|туққиз|туккиз|ўккиз)/gi, 'ўн $1');
+    cleanText = cleanText.replace(/(?:ўн|ун|он|ўз|ўзбек)(bir|biri|икки|ики|иши|уч|у4|ул|тўрт|турт|торт|тут|турк|беш|6еш|бей|олти|олты|онги|етти|этти|ети|саккиз|сакиз|тўққиз|тўккиз|туққиз|туккиз|ўккиз)/gi, 'ўн $1');
 
     cleanText = cleanText.replace(/((?:ўн|он|ун|йигирма|ўттиз|қирқ|еллик|олтмиш|етмиш|саксон|тўқсон))\s*[-—–]\s*((?:бир|икки|уч|тўрт|беш|олти|онги|онти|етти|саккиз|тўққиз|иши|ул))/gi, '$1 $2');
-    const hasExplicitPlus = /\+|қўш[инu]ш|qoshish|qushish|пл[юu]с|plus|[сc]$/i.test(cleanText);
+    const hasExplicitPlus = /\+|қўш[инu]ш|qoshish|qushish|пл[юu]с|plus/i.test(cleanText);
     const hasExplicitMinus = /(?:\s[-—–]\s|ай[инu]р[инu]ш|ayirish|ол[инu]ш|olish|м[инu]нус|minus)/i.test(cleanText);
 
     let clean = cleanText.replace(/[€£]/g, 'e').replace(/[@]/g, 'a').toLowerCase()
@@ -231,7 +237,7 @@ export class CaptchaSolver {
     };
 
     for (let i = 0; i < tokens.length; i++) {
-      const token = tokens[i];
+      const token = tokens[i]!;
       if (/^(?:ай[инu]р[инu]ш|ayirish|ол[инu]ш|olish|м[инu]нус|minus|қўш[инu]ш|qoshish|qushish|пл[юu]с|plus)$/i.test(token)) continue;
 
       const isTens = new RegExp(`${B_START}(?:ўн|он|ун|уни|ўни|энг|ўзан|ри|on|yn|yн|йигирма|й?[инuй]г[инuй]рма|йигир|иеирма|иигирма|yigirma|играет|пая|fea|дигиома|шиғиома|йирир|ййрарма|машинага|ўттиз|оттиз|қирқ|еллик|олтмиш|етмиш|саксон|тўқсон)${B_END}`, 'i').test(token) && !/(?:тўрт|турт|торт|тут|турк)/i.test(token);
@@ -244,7 +250,7 @@ export class CaptchaSolver {
           continue;
         }
         if (i + 1 < tokens.length) {
-          const nextToken = tokens[i + 1];
+          const nextToken = tokens[i + 1]!;
           const nextVal = this.parseSingleNumber(nextToken);
           if (nextVal !== null && nextVal >= 1 && nextVal <= 9) {
             parsedNumbers.push(tensVal + nextVal);
@@ -262,6 +268,9 @@ export class CaptchaSolver {
 
     const hasWordOrOp = /(?:нол|бир|икки|уч|тўрт|турт|беш|олти|онги|онти|етти|саккиз|тўққиз|туккиз|ўн|он|ун|йигирма|йигир|ўттиз|қирқ|еллик|олтмиш|етмиш|саксон|тўқсон|айир|қўш|minus|plus)/i.test(cleanText);
     if (!hasWordOrOp) return null;
+
+    // Shovqin matnlarni (3 dan ortiq raqam chiqqan iboralarni) inkor qilamiz — real MIB captchada maks 2 ta operand bo'ladi
+    if (parsedNumbers.length > 3) return null;
 
     const isValidMathResult = (v: number) => !isNaN(v) && v >= 1 && v <= 39;
 
@@ -339,6 +348,8 @@ export class CaptchaSolver {
             if (calculated !== null) break;
           }
         } catch { /* ignore */ }
+        // 2-qatorli (100px) rasmlarda toza crop top/bottom bo'lmasa, full-image shovqinli passlarga tushmasdan null qaytaramiz (xavfsiz retry)
+        return calculated;
       }
 
       // 2-bosqich: RAW image buffer bo'yicha har xil PSM rejimlarida o'qish
