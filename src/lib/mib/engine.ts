@@ -88,6 +88,8 @@ export class MibEngine {
   jsessionid = '';
   sessionCreatedAt = 0;
   sessionRequests = 0;
+  /** Step-2 da SMS kutilayotganda (inflight > 0) true: IP va JSESSIONID o'zgartirilishi QAT'IYAN taqiqlanadi. */
+  sessionLocked = false;
   /** Oxirgi olingan ijro-detal sahifasi (diagnostika: parser namunasi uchun, run.ts vaqti-vaqti bilan saqlaydi). */
   lastDetailHtml = '';
   captchaSolver: CaptchaSolver;
@@ -444,6 +446,11 @@ export class MibEngine {
             : 'HTML block';
         this.log(`${httpHead} ⚠️ WAF: ${why} · damga olindi`);
         if (this.proxyUrl) proxyManager.reportRateLimit(this.proxyUrl, retryMs);
+        // Agar Step-2 da kutilayotgan SMS bo'lsa (sessionLocked=true), IP va JSESSIONID ni BUZMAYMIZ —
+        // xatoni run.ts ga otamiz, u avval hamma inflight SMS'ni eski IP+JSESSIONID da tugatib, keyin yangi sessiya ochadi!
+        if (this.sessionLocked) {
+          throw new Error(`MIB WAF Rate-Limit (${why})`);
+        }
         this.rotateProxy();
         // Soft Rate-Limit yoki IP blok bo'lganda eski sessiya (JSESSIONID) ham MIB serverida banlangan bo'ladi.
         // Yangi proxy IP ga o'tilganda toza MIB sessiyasi (yangi JSESSIONID va yangi debt search page) bilan boshlaymiz.

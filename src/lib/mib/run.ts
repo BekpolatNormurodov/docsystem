@@ -792,6 +792,8 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       try { await bootSession(); } catch (e: any) { log(`⚠️ Profilaktik sessiya xatosi: ${e.message}`); }
     }
     await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'RUNNING', attempts: { increment: 1 } } });
+    // Step-2 da kutilayotgan SMS bo'lsa (inflight > 0), engine IP va JSESSIONID ni qulflaymiz!
+    engine.sessionLocked = inflight.length > 0;
     try {
       debtPage = await engine.getDebtSearchPage((await engine.request('/home').then((r) => r.text())));
       const search = await engine.searchDebtsByPinfl(client.pinfl, debtPage);
@@ -809,9 +811,12 @@ export async function runMibReportJob(jobId: number): Promise<void> {
           await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'PENDING', attempts: currentAttempts, checkedAt: client.checkedAt ?? null, error: reason.slice(0, 180) } });
         }
 
-        // Faqat haqiqiy tarmoq/WAF/rate-limit xatosida proxy almashtiriladi (yaxshi sticky IP bekorga buzilmasin).
+        // Faqat haqiqiy tarmoq/WAF/rate-limit xatosida proxy almashtiriladi;
+        // agar inflight SMS bo'lsa avval ular eski IP+JSESSIONID da tugatiladi!
         const isProxyOrWaf = /WAF|proxy|timeout|socket|network|401|429|403|502|503|rate|ECONNRESET|ETIMEDOUT/i.test(reason);
         if (engine.proxyUrl && isProxyOrWaf) {
+          while (inflight.length) await drainOldest();
+          engine.sessionLocked = false;
           engine.rotateProxy();
           try {
             await bootSession();
@@ -952,6 +957,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       // sessiya (JSESSIONID)ga bog'liq — yangi sessiya cookie bilan yuborilsa mib.uz uni tanimaydi va
       // SMS'i kelgan bo'lsa ham «kelmadi» bo'lib buziladi (2026-09-17 audit). Eski sessiyada tugatib olamiz.
       while (inflight.length) await drainOldest();
+      engine.sessionLocked = false;
       if (await tripBreaker(client.id, msg)) return true;
       try { engine.close(); engine = new MibEngine(cfg.baseUrl, { captcha, log }); await bootSession(); } catch { /* keyingi tick */ }
       return true;

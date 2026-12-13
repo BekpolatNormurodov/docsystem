@@ -55,7 +55,7 @@ export class MibSecureClient {
     try {
       hs = JSON.parse(hsRawText);
     } catch {
-      if (this.engine.proxyUrl && attempt < 3) {
+      if (this.engine.proxyUrl && !this.engine.sessionLocked && attempt < 3) {
         const msg = `⚠️ Proxy IP WAF/Rate-limited (${formatProxyForLog(this.engine.proxyUrl)}) [urinish ${attempt}/3]! Proksi almashtirilmoqda...`;
         console.log(`[mib] ${msg}`);
         try { (this.engine as any).log?.(msg); } catch { /* ignore */ }
