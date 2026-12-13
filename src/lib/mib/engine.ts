@@ -240,8 +240,8 @@ export class MibEngine {
   }
 
   async request(url: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {}, retryAttempt = 0): Promise<Response> {
-    // Har bir individual HTTP so'rov (redirect, page fetch, ECDH, captcha, post) orasida tabiatiy micro-pauza (300ms - 700ms)
-    await sleep(Math.floor(Math.random() * 400) + 300);
+    // Minimal mikro-pauza (100ms - 250ms)
+    await sleep(Math.floor(Math.random() * 150) + 100);
 
     let targetUrl: string;
     if (url.startsWith('http')) targetUrl = url;
@@ -504,8 +504,8 @@ export class MibEngine {
         continue;
       }
 
-      // captcha yechildi — Wicket formasi va Anti-Bot filtridan o'tish uchun maqbul insoniy pauza (800ms - 1200ms)
-      await sleep(Math.floor(Math.random() * 400) + 800);
+      // captcha yechildi — minimal pauza (200ms - 400ms)
+      await sleep(Math.floor(Math.random() * 200) + 200);
 
       const postBody = new URLSearchParams({ [`${formId}_hf_0`]: '', pinfl: pinfl.trim(), secure_code: String(secureCode).trim(), submit_button: '1', [buttonId]: '1' }).toString();
       const shortPath = cleanAjaxUrl.split('/').slice(-2).join('/');
@@ -618,7 +618,7 @@ export class MibEngine {
           }
         }
       }
-      await sleep(1000);
+      await sleep(250);
     }
     this.log(`${pinfl} ✗ captcha ${CAPTCHA_ATTEMPTS} urinishda yechilmadi`);
     return { success: false, message: `Captcha ${CAPTCHA_ATTEMPTS} marta urinishda ham yechilmadi` };
