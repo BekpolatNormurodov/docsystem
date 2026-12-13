@@ -381,11 +381,14 @@ export class MibEngine {
       const elapsedMs = Date.now() - t0;
       const redir = ajaxXml.includes('<redirect>') ? ', redirect' : '';
       this.log(`[http] POST …/${shortPath} · ${pinfl} → ${postRes.status} (${ajaxXml.length}B, ${elapsedMs}ms${redir})`);
-      if (ajaxXml.includes('<!DOCTYPE') || ajaxXml.includes('<html') || ajaxXml.includes('Access Denied')) {
-        this.log(`⚠️ MIB WAF Rate-Limit HTML qaytardi! Proksi (${formatProxyForLog(this.proxyUrl)}) almashtirilmoqda...`);
-        if (this.proxyUrl) proxyManager.reportFailure(this.proxyUrl);
+      const isWafStatus = postRes.status === 401 || postRes.status === 429 || postRes.status === 403;
+      const isWafHtml = ajaxXml.includes('<!DOCTYPE') || ajaxXml.includes('<html') || ajaxXml.includes('Access Denied');
+      if (isWafStatus || isWafHtml) {
+        const why = isWafStatus ? `HTTP ${postRes.status}` : 'HTML block';
+        this.log(`⚠️ MIB WAF Rate-Limit (${why}) · ${formatProxyForLog(this.proxyUrl)} damga olindi`);
+        if (this.proxyUrl) proxyManager.reportRateLimit(this.proxyUrl);
         this.rotateProxy();
-        throw new Error('MIB WAF Rate-Limit html block');
+        throw new Error(`MIB WAF Rate-Limit (${why})`);
       }
 
       const redirectMatch = ajaxXml.match(/<redirect><!\[CDATA\[([^\]]+)\]\]><\/redirect>/i) || postRes.headers.get('ajax-location');

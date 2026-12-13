@@ -715,7 +715,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         }
 
         // Faqat haqiqiy tarmoq/WAF/rate-limit xatosida proxy almashtiriladi (yaxshi sticky IP bekorga buzilmasin).
-        const isProxyOrWaf = /WAF|proxy|timeout|socket|network|429|403|502|503|rate|ECONNRESET|ETIMEDOUT/i.test(reason);
+        const isProxyOrWaf = /WAF|proxy|timeout|socket|network|401|429|403|502|503|rate|ECONNRESET|ETIMEDOUT/i.test(reason);
         if (engine.proxyUrl && isProxyOrWaf) {
           engine.rotateProxy();
           try {
@@ -840,7 +840,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       // Texnik xatolik (WAF, proxy, tarmoq, 502/503/429) va urinish < 4 bo'lsa PENDING da qoladi
       // (checkedAt buzilmaydi); 4 urinish tugasa FAILED bo'lib boshqa mijozlarni ushlab turmaydi.
       const currentAttempts = (client.attempts ?? 0) + 1;
-      const isTransient = /WAF|proxy|timeout|socket|network|ECONNRESET|ETIMEDOUT|429|502|503/i.test(msg);
+      const isTransient = /WAF|proxy|timeout|socket|network|ECONNRESET|ETIMEDOUT|401|429|403|502|503/i.test(msg);
       const keepPending = isTransient && currentAttempts < 4;
       await prisma.mibClient.update({
         where: { id: client.id },
