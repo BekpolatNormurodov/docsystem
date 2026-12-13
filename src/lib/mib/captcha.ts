@@ -334,7 +334,7 @@ export class CaptchaSolver {
       if (is100px) {
         try {
           for (const [leftX, widthW] of [[0, 330], [5, 320], [10, 310]] as const) {
-            for (const [topH, botY] of [[46, 38], [48, 40], [44, 38], [50, 40]] as const) {
+            for (const [topH, botY] of [[40, 42], [44, 46], [38, 40], [42, 44]] as const) {
               for (const psm of ['6', '8', '13', '7', '11']) {
                 await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
                 const rT = await this.worker.recognize(imageBuffer, { rectangle: { left: leftX, top: 0, width: widthW, height: topH } });
