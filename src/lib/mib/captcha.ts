@@ -17,15 +17,15 @@ const B_START = '(?:^|\\s|[^а-яА-Яўқғҳa-zA-Z0-9])';
 const B_END = '(?:$|\\s|[^а-яА-Яўқғҳa-zA-Z0-9])';
 
 const ONES: Ones[] = [
-  { val: 9, regex: new RegExp(`${B_START}(?:(?:т[ўоoy]|ту|то|[ўоoyг]{1,2})?ққ?[инuй]?з|тўққиз|токкиз|туққиз|тоққиз|ўкқиз|ўўкқиз|гўққи|гўққиз|тукки|туққ|тоққ|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm|tyan|tya|tuan)${B_END}`, 'i') },
+  { val: 9, regex: new RegExp(`${B_START}(?:(?:т[ўоoy]|ту|то|[ўоoyг]{1,2})?ққ?[инuй]?з|тўққиз|токкиз|туққиз|тоққиз|ўкқиз|ўўкқиз|гўққи|гўққиз|тукки|туққ|тоққ|тўққ|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm|tyan|tya|tuan)${B_END}`, 'i') },
   { val: 8, regex: new RegExp(`${B_START}(?:[сcёеэўu]?[аоa]?кк?[инuй]?з|соки|сисий|кк?[инuй]з|sakkiz|cakkiz|cakk|cakkm|carkns|carkis|taggns|taggis|takkins|sakkins|cakkns|arru|arrue|carru)${B_END}`, 'i') },
   { val: 7, regex: new RegExp(`${B_START}(?:[еэaаж]?[ет][ттинuй]{2}[инuйс]?|етти|этти|97т[инuй]?|peta|petta|petti|ettu|etti|yetti|ett|eTt|eTT|etta|vuetta|uetta|реленетти|релен|еленетти|rb|pb|r6|tb|ltte|ltti|ltii|ltt|itte|ete|eTE|yete|yiet|yietmd)${B_END}`, 'i') },
-  { val: 6, regex: new RegExp(`${B_START}(?:олт[инuй]?|олты|бодти|бодт|olti|ontu|onTn|ofit|ofity|ofitys|sify|ofty|ofti|otli)${B_END}`, 'i') },
+  { val: 6, regex: new RegExp(`${B_START}(?:олт[инuй]?|олты|бодти|бодт|оали|оати|одти|olti|ontu|onTn|ofit|ofity|ofitys|sify|ofty|ofti|otli)${B_END}`, 'i') },
   { val: 5, regex: new RegExp(`${B_START}(?:[бкk][еэe]ш|5й|бей|кей|key|bey|hey|беи|бане|в5|бваш|бан|аш|эш|ёш|еш|бенги|бенг|6esh|besh|6ew)${B_END}`, 'i') },
   { val: 4, regex: new RegExp(`${B_START}(?:т[ўоoy]?рт?|турт?|торт?|tyra|вўр|вўрт|нвўр|нвўри|ёрт|ерт|эўрт|еўрт|to.?rt|tort|typt|topt)${B_END}`, 'i') },
   { val: 3, regex: new RegExp(`${B_START}(?:[уў]ч|у4|y4|uy|uch|yч|yu|уз|уср|учч|yg|yc|yq|yr|yha|yga)${B_END}`, 'i') },
   { val: 2, regex: new RegExp(`${B_START}(?:[инuйaаг][аaкkб]{1,2}[кk][инuй]?|[инuйaаг][аaкkб]{2,}[инuй]?|[инuй]?кк[инuй]?|кки|аки|аики|мики|гибки|уикеи|ййкки|[инuй]нн[инuй]к|[инuй]нн[инuй]кс|ўрикки|урикки|вкки|[инuй]ккu|ukk|ikk|mkk)${B_END}`, 'i') },
-  { val: 1, regex: new RegExp(`${B_START}(?:б[инuй]?р|[инuй]р|lif|би|bis|bhc|pae|оир|вир|вр|5ир|вup|бuр|бирт|6up|6mp|bir|pup|bup|ghlt|glt|gip|bip|ghp|bhp)${B_END}`, 'i') },
+  { val: 1, regex: new RegExp(`${B_START}(?:б[инuй]?р|[инuй]р|lif|би|bis|bhc|pae|оир|вр|5ир|вup|бuр|бирт|6up|6mp|bir|pup|bup|ghlt|glt|gip|bip|ghp|bhp)${B_END}`, 'i') },
 ];
 
 function paethPredictor(a: number, b: number, c: number): number {
@@ -381,6 +381,12 @@ export class CaptchaSolver {
       }
     }
 
+    // MIB captchalari har doim kamida bitta o'zbek so'zi ("йигирма", "ўн", "айириш", "беш" va h.k.) qatnashgan matematik amal bo'ladi.
+    // Shovqindan tasodifiy raqamlar (masalan "7" va "5" yoki "2" va "12") noto'g'ri o'qilib MIBga yuborilmasligi uchun,
+    // matnda kamida bitta o'zbekcha matematik so'z bo'lishi qat'iyan shart!
+    const hasWordOrOp = /(?:нол|бир|икки|уч|тўрт|турт|беш|олти|етти|саккиз|тўққиз|туккиз|ўн|он|ун|on|yn|yн|ўне|йигирма|йиларма|иеирма|йигир|ўттиз|оттиз|қирқ|кирк|еллик|эллик|олтмиш|етмиш|саксон|тўқсон|токсон|айир|қўш|кўп|minus|plus)/i.test(text);
+    if (!hasWordOrOp) return null;
+
     const isValidMathResult = (v: number) => !isNaN(v) && v >= 1 && v <= 39;
 
     // 1. Agar 3 ta son topilgan bo'lsa:
@@ -412,12 +418,6 @@ export class CaptchaSolver {
       const resVal = op === '+' ? (n1 + n2) : (op === '-' ? Math.abs(n1 - n2) : (n1 * n2));
       if (isValidMathResult(resVal)) return String(resVal);
     }
-
-    // MIB captchalari har doim 2 ta sonli matematik amal (masalan: "ўн беш айириш етти") bo'ladi.
-    // Shovqindan tasodifiy 1 ta son o'qib olib noto'g'ri taxmin yuborilmasligi uchun kamida 2 ta son topilishi shart.
-    // Va sof tasodifiy raqamlar (masalan shovqindagi 12 va 2) MIBga yuborilmasligi uchun matnda kamida bitta o'zbek so'zi bo'lishi shart!
-    const hasWordOrOp = /(?:нол|бир|икки|уч|тўрт|турт|беш|олти|етти|саккиз|тўққиз|туккиз|ўн|он|ун|on|yn|yн|ўне|йигирма|йиларма|иеирма|йигир|ўттиз|оттиз|қирқ|кирк|еллик|эллик|олтмиш|етмиш|саксон|тўқсон|токсон|айир|қўш|кўп|minus|plus)/i.test(text);
-    if (!hasWordOrOp) return null;
 
     return null;
   }
