@@ -504,8 +504,8 @@ export class MibEngine {
         continue;
       }
 
-      // Wicket session va Captcha CID sinxronlash pauzasi (1800ms - 2400ms)
-      await sleep(Math.floor(Math.random() * 600) + 1800);
+      // Minimal sinxronlash pauzasi (400ms - 700ms)
+      await sleep(Math.floor(Math.random() * 300) + 400);
 
       const postBody = new URLSearchParams({ [`${formId}_hf_0`]: '', pinfl: pinfl.trim(), secure_code: String(secureCode).trim(), submit_button: '1', [buttonId]: '1' }).toString();
       const shortPath = cleanAjaxUrl.split('/').slice(-2).join('/');
