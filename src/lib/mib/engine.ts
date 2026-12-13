@@ -342,10 +342,13 @@ export class MibEngine {
 
   async searchDebtsByPinfl(pinfl: string, debtPageHtml: string): Promise<Step10Result> {
     let currentHtml = debtPageHtml;
+    let lastBaseUrl = '';
+    let lastCleanAjaxUrl = '';
 
     for (let attempt = 1; attempt <= CAPTCHA_ATTEMPTS; attempt++) {
       const baseMatch = currentHtml.match(/Wicket\.Ajax\.baseUrl="([^"]*)";/);
-      let baseUrl = baseMatch ? baseMatch[1]! : '';
+      let baseUrl = baseMatch ? baseMatch[1]! : lastBaseUrl;
+      if (baseMatch) lastBaseUrl = baseUrl;
 
       // Exact PINFL tab container check (div id="tab_pinfl")
       const tabPinflBlockMatch = currentHtml.match(/<div[^>]*id="tab_pinfl"[\s\S]*?<form[^>]*>[\s\S]*?<\/form>/i);
@@ -369,8 +372,9 @@ export class MibEngine {
         const actionMatch = tabHtml.match(/<form[^>]*action="([^"]*)"/i);
         ajaxUrl = actionMatch ? actionMatch[1]! : null;
       }
-      if (!ajaxUrl) throw new Error('Wicket PINFL AJAX yoki Form URL topilmadi.');
-      let cleanAjaxUrl = new URL(ajaxUrl, `${this.baseUrl}/${baseUrl}`).href;
+      let cleanAjaxUrl = ajaxUrl ? new URL(ajaxUrl, `${this.baseUrl}/${baseUrl}`).href : lastCleanAjaxUrl;
+      if (!cleanAjaxUrl) throw new Error('Wicket PINFL AJAX yoki Form URL topilmadi.');
+      lastCleanAjaxUrl = cleanAjaxUrl;
 
       let currentCaptchaCid = (tabHtml.match(/data-sc-captcha="([^"]+)"/i) || [])[1];
       const secureClient = currentCaptchaCid ? this.getSecureClient() : null;
