@@ -975,9 +975,18 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         }
         continue;
       }
-      // Oynani to'ldiramiz: SMS_WINDOW ta ish «uchishда» bo'lguncha yangi mijozларни qidiramiz.
-      while (inflight.length < windowCap() && !noMore && (await stillRunning(reportId))) {
-        if (!(await searchAndQueue())) { noMore = true; break; }
+      // ── PARALLEL 8-WORKER REGULAR RUNNER ──────────────────────────────────────────
+      // Har bir siklda 8 ta PINFL bir vaqtda parallel olinadi va har biriga ALOHIDA MibEngine (alohida sticky proxy IP va alohida JSESSIONID) biriktiriladi.
+      const pendingBatch = await prisma.mibClient.findMany({
+        where: { reportId, status: 'PENDING' },
+        orderBy: [{ attempts: 'asc' }, { id: 'asc' }],
+        take: 8,
+      });
+
+      if (pendingBatch.length > 0) {
+        await Promise.all(pendingBatch.map((c) => executePinflSearchParallel(c)));
+        await bump();
+        continue;
       }
       if (inflight.length === 0) {
         // SMS kelmagan mijoz finalizeClient'da qayta PENDING bo'ladi — bu `noMore`dan KEYIN sodir bo'lishi

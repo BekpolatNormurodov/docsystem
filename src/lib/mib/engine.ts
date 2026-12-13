@@ -492,9 +492,12 @@ export class MibEngine {
       // har bir xato urinishdan keyin debt search sahifasi yangidan yuklanadi (toza component tree & yangi listener)
       if (attempt < CAPTCHA_ATTEMPTS) {
         try {
-          const homeRes = await this.request('/home');
-          const homeHtml = await homeRes.text();
-          currentHtml = await this.getDebtSearchPage(homeHtml);
+          // Har bir urinishda yangi proksi IP ga o'tamiz
+          this.rotateProxy();
+          this.cookies.clear();
+          this.jsessionid = '';
+          const fresh = await this.initSession();
+          currentHtml = await this.getDebtSearchPage(fresh.homeHtml);
         } catch (e: any) {
           this.log(`⚠️ Qidiruv sahifasini yangilashda xatolik: ${e.message}`);
         }
