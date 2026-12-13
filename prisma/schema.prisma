@@ -828,3 +828,14 @@ model MibProxyState {
   successCount   Int       @default(0)
   updatedAt      DateTime  @updatedAt
 }
+
+// MIB Wicket sessiyalari (JSESSIONID + cookies + sticky proxy) — restartda qayta ochmasdan davom etish uchun.
+model MibSessionState {
+  slotKey     String   @id @db.VarChar(64)
+  proxyUrl    String?  @db.VarChar(255)
+  jsessionid  String   @db.VarChar(128)
+  cookiesJson String   @db.Text
+  requests    Int      @default(0)
+  expiresAt   DateTime
+  updatedAt   DateTime @updatedAt
+}

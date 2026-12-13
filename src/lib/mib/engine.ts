@@ -131,6 +131,41 @@ export class MibEngine {
     return false;
   }
 
+  public exportSessionState(ttlMs = 15 * 60_000): { proxyUrl: string | null; jsessionid: string; cookiesJson: string; requests: number; expiresAt: Date } | null {
+    if (!this.jsessionid || this.cookies.size === 0) return null;
+    return {
+      proxyUrl: this.proxyUrl,
+      jsessionid: this.jsessionid,
+      cookiesJson: JSON.stringify(Array.from(this.cookies.entries())),
+      requests: this.sessionRequests,
+      expiresAt: new Date((this.sessionCreatedAt || Date.now()) + ttlMs),
+    };
+  }
+
+  public restoreSessionState(st: { proxyUrl: string | null; jsessionid: string; cookiesJson: string; requests: number; expiresAt: Date }): boolean {
+    if (!st.jsessionid || st.expiresAt.getTime() <= Date.now()) return false;
+    try {
+      const entries = JSON.parse(st.cookiesJson) as [string, string][];
+      if (!Array.isArray(entries) || entries.length === 0) return false;
+      if (st.proxyUrl && st.proxyUrl !== this.proxyUrl) {
+        if (this.proxyUrl) proxyManager.releaseProxy(this.proxyUrl);
+        this.proxyUrl = st.proxyUrl;
+        proxyManager.markInUse(this.proxyUrl);
+        const old = this.dispatcher as { close?: () => Promise<void> } | undefined;
+        if (old?.close) void old.close().catch(() => {});
+        this.dispatcher = new ProxyAgent(this.proxyUrl);
+      }
+      this.cookies = new Map(entries);
+      this.jsessionid = st.jsessionid;
+      this.sessionRequests = st.requests || 0;
+      this.sessionCreatedAt = st.expiresAt.getTime() - 15 * 60_000;
+      this.secureClient = null;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private getSecureClient(): MibSecureClient {
     if (!this.secureClient) {
       this.secureClient = new MibSecureClient(this, `${this.baseUrl}/sc`);

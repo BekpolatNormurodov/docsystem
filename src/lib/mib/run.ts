@@ -800,20 +800,41 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   const step1Pool: { engine: MibEngine | null }[] = Array.from({ length: STEP1_SLOTS }, () => ({ engine: null }));
 
   async function prepareSlotDebtPage(slotIdx: number): Promise<{ engine: MibEngine; debtPageHtml: string }> {
+    const slotKey = `step1:${slotIdx}`;
     const slot = step1Pool[slotIdx]!;
+    let restoredFromDb = false;
     if (!slot.engine) {
       slot.engine = new MibEngine(cfg.baseUrl, { captcha, log });
+      const saved = await prisma.mibSessionState.findUnique({ where: { slotKey } }).catch(() => null);
+      if (saved && slot.engine.restoreSessionState(saved)) {
+        restoredFromDb = true;
+      }
     }
     const eng = slot.engine;
+    const persistSlot = () => {
+      const st = eng.exportSessionState();
+      if (!st) return;
+      void prisma.mibSessionState.upsert({
+        where: { slotKey },
+        create: { slotKey, ...st },
+        update: st,
+      }).catch(() => {});
+    };
     const isValidDebtPage = (html: string) => /id="tab_pinfl"|Wicket\.Ajax/i.test(html);
     if (!eng.needsSessionRefresh()) {
       const homeHtml = await eng.request('/home').then((r) => r.text());
       const debtPageHtml = await eng.getDebtSearchPage(homeHtml);
-      if (isValidDebtPage(debtPageHtml)) return { engine: eng, debtPageHtml };
+      if (isValidDebtPage(debtPageHtml)) {
+        if (!restoredFromDb) persistSlot();
+        return { engine: eng, debtPageHtml };
+      }
       // Sessiya eskirgan bo'lishi mumkin — avval o'sha sog'lom proksining o'zida toza sessiya ochib ko'ramiz
       const sameProxySess = await eng.initSession();
       const retryDebtHtml = await eng.getDebtSearchPage(sameProxySess.homeHtml);
-      if (isValidDebtPage(retryDebtHtml)) return { engine: eng, debtPageHtml: retryDebtHtml };
+      if (isValidDebtPage(retryDebtHtml)) {
+        persistSlot();
+        return { engine: eng, debtPageHtml: retryDebtHtml };
+      }
     } else if (eng.jsessionid) {
       eng.rotateProxy();
     }
@@ -822,8 +843,11 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     if (!isValidDebtPage(debtPageHtml)) {
       eng.rotateProxy();
       const fresh = await eng.initSession();
-      return { engine: eng, debtPageHtml: await eng.getDebtSearchPage(fresh.homeHtml) };
+      const freshDebt = await eng.getDebtSearchPage(fresh.homeHtml);
+      persistSlot();
+      return { engine: eng, debtPageHtml: freshDebt };
     }
+    persistSlot();
     return { engine: eng, debtPageHtml };
   }
 
