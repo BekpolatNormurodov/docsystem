@@ -680,7 +680,7 @@ export class MibEngine {
       }
       await sleep(1000);
     }
-    throw new Error(`Monitoring captcha ${CAPTCHA_ATTEMPTS} marta urinishda ham yechilmadi.`);
+    throw new MibSmsNotRequested('captcha', `Monitoring captcha ${CAPTCHA_ATTEMPTS} marta urinishda ham yechilmadi.`);
   }
 
   async submitSmsCode(verifyFormAction: string, verifyCode: string): Promise<string> {

@@ -740,7 +740,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       const msg = e?.message || String(e);
       log(`${client.pinfl} ✗ ${msg.slice(0, 160)}`);
       const currentAttempts = (client.attempts ?? 0) + 1;
-      const isTransient = /WAF|proxy|timeout|socket|network|ECONNRESET|ETIMEDOUT|401|429|403|502|503/i.test(msg);
+      const isTransient = /WAF|proxy|timeout|socket|network|fetch failed|UND_ERR|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|aborted|401|429|403|502|503/i.test(msg);
       const keepPending = isTransient && currentAttempts < 4;
       await prisma.mibClient.update({
         where: { id: client.id },
@@ -958,7 +958,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       // Texnik xatolik (WAF, proxy, tarmoq, 502/503/429) va urinish < 4 bo'lsa PENDING da qoladi
       // (checkedAt buzilmaydi); 4 urinish tugasa FAILED bo'lib boshqa mijozlarni ushlab turmaydi.
       const currentAttempts = (client.attempts ?? 0) + 1;
-      const isTransient = /WAF|proxy|timeout|socket|network|ECONNRESET|ETIMEDOUT|401|429|403|502|503/i.test(msg);
+      const isTransient = /WAF|proxy|timeout|socket|network|fetch failed|UND_ERR|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|aborted|401|429|403|502|503/i.test(msg);
       const keepPending = isTransient && currentAttempts < 4;
       await prisma.mibClient.update({
         where: { id: client.id },
