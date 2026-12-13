@@ -19,10 +19,10 @@ const B_END = '(?:$|\\s|[^а-яА-Яўқғҳa-zA-Z0-9])';
 const ONES: Ones[] = [
   { val: 9, regex: new RegExp(`${B_START}(?:(?:т[ўоoy]|ту|то|[ўоoy]{1,2})?ққ?[инuй]?з|тўққиз|токкиз|туққиз|тоққиз|ўкқиз|ўўкқиз|туққ|тоққ|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm)${B_END}`, 'i') },
   { val: 8, regex: new RegExp(`${B_START}(?:[сcёеэўu]?[аоa]?кк?[инuй]?з|соки|сисий|кк?[инuй]з|sakkiz|cakkiz|cakk|cakkm|carkns|carkis|taggns|taggis|takkins|sakkins|cakkns|arru|arrue|carru)${B_END}`, 'i') },
-  { val: 7, regex: new RegExp(`${B_START}(?:[еэaаж]?[ет][ттинuй]{1,2}[инuйс]?|ери|жети|ет|эт|97т[инuй]?|peta|petta|petti|ettu|etti|yetti|ett|eTt|eTT|etta|vuetta|uetta|реленетти|релен|еленетти|rb|pb|r6|tb|et|ltte|ltti|ltii|ltt|itte|ete|eTE|yete|yiet|yietmd)${B_END}`, 'i') },
+  { val: 7, regex: new RegExp(`${B_START}(?:[еэaаж]?[ет][ттинuй]{2}[инuйс]?|етти|этти|ери|жети|97т[инuй]?|peta|petta|petti|ettu|etti|yetti|ett|eTt|eTT|etta|vuetta|uetta|реленетти|релен|еленетти|rb|pb|r6|tb|ltte|ltti|ltii|ltt|itte|ete|eTE|yete|yiet|yietmd)${B_END}`, 'i') },
   { val: 6, regex: new RegExp(`${B_START}(?:олт[инuй]?|олты|бодти|бодт|olti|ontu|onTn|ofit|ofity|ofitys|sify|ofty|ofti|otli)${B_END}`, 'i') },
   { val: 5, regex: new RegExp(`${B_START}(?:[бкk][еэe]ш|5й|бей|кей|key|bey|hey|беи|бане|в5|бваш|бенги|бенг|6esh|besh|6ew)${B_END}`, 'i') },
-  { val: 4, regex: new RegExp(`${B_START}(?:т[ўоoy]?рт?|турт?|торт?|tyra|вўр|вўрт|нвўр|нвўри|to.?rt|tort|typt|topt)${B_END}`, 'i') },
+  { val: 4, regex: new RegExp(`${B_START}(?:т[ўоoy]?рт?|турт?|торт?|tyra|вўр|вўрт|нвўр|нвўри|ёрт|ерт|to.?rt|tort|typt|topt)${B_END}`, 'i') },
   { val: 3, regex: new RegExp(`${B_START}(?:[уў]ч|у4|y4|uy|uch|yч|yu|уз|уср|учч|yg|yc|yq|yr|yha|yga)${B_END}`, 'i') },
   { val: 2, regex: new RegExp(`${B_START}(?:[инuйaаг][аaкkб]{1,2}[кk][инuй]?|[инuйaаг][аaкkб]{2,}[инuй]?|[инuй]?кк[инuй]?|кки|мики|гибки|уикеи|ййкки|[инuй]нн[инuй]к|[инuй]нн[инuй]кс|ўрикки|урикки|вкки|[инuй]ккu|ukk|ikk|mkk)${B_END}`, 'i') },
   { val: 1, regex: new RegExp(`${B_START}(?:б[инuй]?р|[инuй]р|lif|би|bis|bhc|pae|оир|вир|вр|ўр|5ир|вup|бuр|бирт|6up|6mp|bir|pup|bup|ghlt|glt|gip|bip|ghp|bhp)${B_END}`, 'i') },
@@ -329,7 +329,7 @@ export class CaptchaSolver {
       if (/(?:еллик|эллик|элик|елик|ellik)/i.test(t)) return 50;
       if (/(?:қирқ|кирк|кырк|qirq|kirk)/i.test(t)) return 40;
       if (/(?:ўттиз|оттиз|уттиз|утка|уту|ottiz)/i.test(t)) return 30;
-      if (/(?:[aа]{1,2}r[nм][eе]|[йнрў][инuйaа][гвнл][инuй]?[рмё][мае]|йигирма|йиларма|йигир|йиғир|йирирма|иирма|yigirma|yugurma)/i.test(t)) return 20;
+      if (/(?:[aа]{1,2}r[nм][eе]|[йнрўи][инuйaае][гвнл]?[инuй]?[рмё][мае]|йигирма|йиларма|иеирма|йигир|йиғир|йирирма|иирма|yigirma|yugurma)/i.test(t)) return 20;
       return 10;
     };
 
@@ -341,7 +341,7 @@ export class CaptchaSolver {
         continue;
       }
 
-      const isTens = new RegExp(`${B_START}(?:[aа]{1,2}r[nм][eе]|[йнрў][инuйaа][гвн][инuй]?[рмё][мае]|ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб|эрn|эрн|yr|vu|vn|yi|й[инuй]г[инuй]рма|йиларма|р[инuй]г[инuй]рма|[инuй]нг[инuй]рма|й[инuй]г[инuй]р|р[инuй]г[инuй]р|й[инuй]ғир|й[инuй]р[инuй]рма|[инuй][инuй]рма|yigirma|yugurma|ў[ттл]{1,2}[инuй]?з|отт[инuй]з|утт[инuй]з|утка|ottiz|қирқ|к[инuй]рқ|кырк|qirq|kirk|елл[инuй]к|элл[инuй]к|эл[инuй]к|ел[инuй]к|ellik|олтм[инuй]ш|олтмыш|алтм[инuй]ш|oltmish|етм[инuй]ш|етмыш|этм[инuй]ш|yetmish|саксон|саксан|sakson|тўқсон|токсон|туқсон|toqson)${B_END}`, 'i').test(token);
+      const isTens = new RegExp(`${B_START}(?:[aа]{1,2}r[nм][eе]|[йнрўи][инuйaае][гвнл]?[инuй]?[рмё][мае]|ўн|он|ун|on|yn|yh|yн|vh|ўне|ўнеб|эрn|эрн|yr|vu|vn|yi|й[инuй]г[инuй]рма|йиларма|иеирма|р[инuй]г[инuй]рма|[инuй]нг[инuй]рма|й[инuй]г[инuй]р|р[инuй]г[инuй]р|й[инuй]ғир|й[инuй]р[инuй]рма|[инuй][инuй]рма|yigirma|yugurma|ў[ттл]{1,2}[инuй]?з|отт[инuй]з|утт[инuй]з|утка|ottiz|қирқ|к[инuй]рқ|кырк|qirq|kirk|елл[инuй]к|элл[инuй]к|эл[инuй]к|ел[инuй]к|ellik|олтм[инuй]ш|олтмыш|алтм[инuй]ш|oltmish|етм[инuй]ш|етмыш|этм[инuй]ш|yetmish|саксон|саксан|sakson|тўқсон|токсон|туқсон|toqson)${B_END}`, 'i').test(token);
       const tensVal = getTensValue(token);
 
       if (isTens) {
@@ -413,6 +413,10 @@ export class CaptchaSolver {
 
     // MIB captchalari har doim 2 ta sonli matematik amal (masalan: "ўн беш айириш етти") bo'ladi.
     // Shovqindan tasodifiy 1 ta son o'qib olib noto'g'ri taxmin yuborilmasligi uchun kamida 2 ta son topilishi shart.
+    // Va sof tasodifiy raqamlar (masalan shovqindagi 12 va 2) MIBga yuborilmasligi uchun matnda kamida bitta o'zbek so'zi bo'lishi shart!
+    const hasWordOrOp = /(?:нол|бир|икки|уч|тўрт|турт|беш|олти|етти|саккиз|тўққиз|туккиз|ўн|он|ун|on|yn|yh|yн|vh|ўне|йигирма|йиларма|иеирма|йигир|ўттиз|оттиз|қирқ|кирк|еллик|эллик|олтмиш|етмиш|саксон|тўқсон|токсон|айир|қўш|кўп|minus|plus)/i.test(text);
+    if (!hasWordOrOp) return null;
+
     return null;
   }
 

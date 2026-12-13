@@ -667,6 +667,12 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   //   'detail' → detal kerak bo'lgan mijoz (SMS bilan): avval qayta navbatdagi, so'ng ro'yxati olingan-u
   //   bizniki ishi detalsiz turgan mijoz. mode berilmasa — oddiy rejim (navbatdagi keyingi mijoz).
   async function searchAndQueue(mode?: 'list' | 'detail'): Promise<boolean> {
+    // Agar navbatdagi SMS inflight soni 6 taga yetgan bo'lsa (SIM buffer to'lgan),
+    // yangi mijoz qidirmay, avval kutilayotgan SMSlarni to'liq qabul qilib olamiz (throttling):
+    if (inflight.length >= 6) {
+      await drainOldest();
+    }
+
     // Round-Robin Balansli Navbat: Avval umuman tekshirilmagan (attempts: 0),
     // so'ng eng uzoq kutgan mijozlar tartibida olinadi (bitta qiyin PINFLda tiqilib qolmaslik uchun).
     const order = [{ attempts: 'asc' as const }, { checkedAt: 'asc' as const }, { id: 'asc' as const }];

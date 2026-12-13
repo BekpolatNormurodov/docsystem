@@ -261,55 +261,57 @@ export class MibEngine {
   }
 
   async searchDebtsByPinfl(pinfl: string, debtPageHtml: string): Promise<Step10Result> {
-    const baseMatch = debtPageHtml.match(/Wicket\.Ajax\.baseUrl="([^"]*)";/);
-    let baseUrl = baseMatch ? baseMatch[1]! : '';
-    
-    // Exact PINFL tab container check (div id="tab_pinfl")
-    const tabPinflBlockMatch = debtPageHtml.match(/<div[^>]*id="tab_pinfl"[\s\S]*?<form[^>]*>[\s\S]*?<\/form>/i);
-    const tabHtml = tabPinflBlockMatch ? tabPinflBlockMatch[0] : debtPageHtml;
-    const formId = (tabHtml.match(/<form[^>]*id="([^"]+)"/i) || [])[1] || 'id9';
-    const buttonId = (tabHtml.match(/<button[^>]*id="([^"]+)"/i) || [])[1] || 'ida';
-
-    let ajaxUrl: string | null = null;
-    const allMatches = Array.from(debtPageHtml.matchAll(/Wicket\.Ajax\.ajax\(\{"u":"([^"]+)".*?"c":"([^"]+)"/g));
-    const btnMatch = allMatches.find(m => m[2] === buttonId);
-    if (btnMatch) ajaxUrl = btnMatch[1]!;
-    else {
-      const formHandlerMatch = allMatches.find(m => m[2] === formId);
-      if (formHandlerMatch) ajaxUrl = formHandlerMatch[1]!;
-      else {
-        const fallbackMatch = debtPageHtml.match(new RegExp(`Wicket\\.Ajax\\.ajax\\(\\{"u":"([^"]+)",[^}]*?"c":"${buttonId}"`));
-        if (fallbackMatch) ajaxUrl = fallbackMatch[1]!;
-      }
-    }
-    if (!ajaxUrl) {
-      const actionMatch = tabHtml.match(/<form[^>]*action="([^"]*)"/i);
-      ajaxUrl = actionMatch ? actionMatch[1]! : null;
-    }
-    if (!ajaxUrl) throw new Error('Wicket PINFL AJAX yoki Form URL topilmadi.');
-    let cleanAjaxUrl = new URL(ajaxUrl, `${this.baseUrl}/${baseUrl}`).href;
-
-    let currentCaptchaCid = (tabHtml.match(/data-sc-captcha="([^"]+)"/i) || [])[1];
-    let secureClient: MibSecureClient | null = null;
-    if (currentCaptchaCid) {
-      secureClient = new MibSecureClient(this, `${this.baseUrl}/sc`);
-    }
-
-    let currentCaptchaImg: string | null = null;
-    // MIB captchasi uchun aniq teg selektori: alt="Защитный код", data-sc-captcha yoki antiCache URL
-    const captchaImgMatch = tabHtml.match(/<img[^>]*alt="Защитный код"[^>]*src="([^"]+)"/i)
-      || tabHtml.match(/<img[^>]*src="([^"]*antiCache=[^"]*)"/i)
-      || tabHtml.match(/<img[^>]*src="([^"]*captcha[^"]*)"/i);
-    
-    if (captchaImgMatch) {
-      let src = captchaImgMatch[1]!.replace(/&amp;/g, '&');
-      if (src.startsWith('./')) src = src.substring(2);
-      if (src.startsWith('http') || src.includes('/') || src.includes('.')) {
-        currentCaptchaImg = new URL(src, `${this.baseUrl}/${baseUrl}`).href;
-      }
-    }
+    let currentHtml = debtPageHtml;
 
     for (let attempt = 1; attempt <= CAPTCHA_ATTEMPTS; attempt++) {
+      const baseMatch = currentHtml.match(/Wicket\.Ajax\.baseUrl="([^"]*)";/);
+      let baseUrl = baseMatch ? baseMatch[1]! : '';
+
+      // Exact PINFL tab container check (div id="tab_pinfl")
+      const tabPinflBlockMatch = currentHtml.match(/<div[^>]*id="tab_pinfl"[\s\S]*?<form[^>]*>[\s\S]*?<\/form>/i);
+      const tabHtml = tabPinflBlockMatch ? tabPinflBlockMatch[0] : currentHtml;
+      const formId = (tabHtml.match(/<form[^>]*id="([^"]+)"/i) || [])[1] || 'id9';
+      const buttonId = (tabHtml.match(/<button[^>]*id="([^"]+)"/i) || [])[1] || 'ida';
+
+      let ajaxUrl: string | null = null;
+      const allMatches = Array.from(currentHtml.matchAll(/Wicket\.Ajax\.ajax\(\{"u":"([^"]+)".*?"c":"([^"]+)"/g));
+      const btnMatch = allMatches.find(m => m[2] === buttonId);
+      if (btnMatch) ajaxUrl = btnMatch[1]!;
+      else {
+        const formHandlerMatch = allMatches.find(m => m[2] === formId);
+        if (formHandlerMatch) ajaxUrl = formHandlerMatch[1]!;
+        else {
+          const fallbackMatch = currentHtml.match(new RegExp(`Wicket\\.Ajax\\.ajax\\(\\{"u":"([^"]+)",[^}]*?"c":"${buttonId}"`));
+          if (fallbackMatch) ajaxUrl = fallbackMatch[1]!;
+        }
+      }
+      if (!ajaxUrl) {
+        const actionMatch = tabHtml.match(/<form[^>]*action="([^"]*)"/i);
+        ajaxUrl = actionMatch ? actionMatch[1]! : null;
+      }
+      if (!ajaxUrl) throw new Error('Wicket PINFL AJAX yoki Form URL topilmadi.');
+      let cleanAjaxUrl = new URL(ajaxUrl, `${this.baseUrl}/${baseUrl}`).href;
+
+      let currentCaptchaCid = (tabHtml.match(/data-sc-captcha="([^"]+)"/i) || [])[1];
+      let secureClient: MibSecureClient | null = null;
+      if (currentCaptchaCid) {
+        secureClient = new MibSecureClient(this, `${this.baseUrl}/sc`);
+      }
+
+      let currentCaptchaImg: string | null = null;
+      // MIB captchasi uchun aniq teg selektori: alt="Защитный код", data-sc-captcha yoki antiCache URL
+      const captchaImgMatch = tabHtml.match(/<img[^>]*alt="Защитный код"[^>]*src="([^"]+)"/i)
+        || tabHtml.match(/<img[^>]*src="([^"]*antiCache=[^"]*)"/i)
+        || tabHtml.match(/<img[^>]*src="([^"]*captcha[^"]*)"/i);
+
+      if (captchaImgMatch) {
+        let src = captchaImgMatch[1]!.replace(/&amp;/g, '&');
+        if (src.startsWith('./')) src = src.substring(2);
+        if (src.startsWith('http') || src.includes('/') || src.includes('.')) {
+          currentCaptchaImg = new URL(src, `${this.baseUrl}/${baseUrl}`).href;
+        }
+      }
+
       let secureCode: string | null = null;
 
       // 1-ustuvorlik: MibSecure (ECDH/AES-256-GCM shifrlangan captcha)
@@ -433,28 +435,15 @@ export class MibEngine {
         const isReloadOnly = /MibCaptcha\.load\(/.test(plain) && plain.length < 200;
         this.log(`[http] rad (${postRes.status}, ${ajaxXml.length}B): ${isReloadOnly ? 'xabar yo\u02bbq \u2014 mib.uz captchani qayta yukladi' : (plain.slice(0, 200) || '(matn yo\u02bbq)')}`);
       }
-      const newCidMatch = ajaxXml.match(/data-sc-captcha="([^"]+)"/i);
-      if (newCidMatch) currentCaptchaCid = newCidMatch[1]!;
-      const newImgMatch = ajaxXml.match(/src="([^"]*antiCache=[^"]*)"/i) || ajaxXml.match(/<img[^>]*src="([^"]+)"/i);
-      if (newImgMatch) currentCaptchaImg = new URL(newImgMatch[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
-
-      // Har bir xato captcha urinishidan so'ng Wicket AJAX listener URL'ini va page version base-url'ini yangilaymiz
-      const newBaseMatch = ajaxXml.match(/Wicket\.Ajax\.baseUrl="([^"]*)";/);
-      if (newBaseMatch && newBaseMatch[1]) {
-        baseUrl = newBaseMatch[1]!;
-      }
-      const newXmlMatches = Array.from(ajaxXml.matchAll(/Wicket\.Ajax\.ajax\(\{"u":"([^"]+)".*?"c":"([^"]+)"/g));
-      const newBtnMatch = newXmlMatches.find(m => m[2] === buttonId) || newXmlMatches.find(m => m[2] === formId);
-      if (newBtnMatch && newBtnMatch[1]) {
-        cleanAjaxUrl = new URL(newBtnMatch[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
-      } else if (newXmlMatches.length > 0 && newXmlMatches[0]?.[1] && ajaxUrl) {
-        const sampleUrl = newXmlMatches[0][1]!;
-        const lastSlashIndex = sampleUrl.lastIndexOf('/');
-        const secondLastSlashIndex = sampleUrl.lastIndexOf('/', lastSlashIndex - 1);
-        if (secondLastSlashIndex !== -1) {
-          const newPrefix = sampleUrl.substring(0, secondLastSlashIndex);
-          const oldLastParts = ajaxUrl.substring(ajaxUrl.lastIndexOf('/', ajaxUrl.lastIndexOf('/') - 1));
-          cleanAjaxUrl = new URL(`${newPrefix}${oldLastParts}`, `${this.baseUrl}/${baseUrl}`).href;
+      // MIB bir xil Wicket sahifasini qayta ishlatganda out-of-sync bo'lib matnsiz rad (1131B) qaytarmasligi uchun,
+      // har bir xato urinishdan keyin debt search sahifasi yangidan yuklanadi (toza component tree & yangi listener)
+      if (attempt < CAPTCHA_ATTEMPTS) {
+        try {
+          const homeRes = await this.request('/home');
+          const homeHtml = await homeRes.text();
+          currentHtml = await this.getDebtSearchPage(homeHtml);
+        } catch (e: any) {
+          this.log(`⚠️ Qidiruv sahifasini yangilashda xatolik: ${e.message}`);
         }
       }
       await sleep(1000);
