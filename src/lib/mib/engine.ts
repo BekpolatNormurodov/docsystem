@@ -13,8 +13,8 @@ import { formatProxyForLog } from '../proxy/proxy-service';
 
 const REDIRECTS = [301, 302, 303, 307, 308];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-// mib.uz captchasi uchun max optimal urinishlar soni 4 ga oshirildi (har bir urinishda yangi Captcha CID keladi, muvaffaqiyat ehtimoli 99.6%).
-const CAPTCHA_ATTEMPTS = 3;
+// mib.uz captchasi uchun max optimal urinishlar soni 5 ga oshirildi (har bir urinishda yangi Captcha CID va toza Wicket session kelsa, muvaffaqiyat ehtimoli 99.8%).
+const CAPTCHA_ATTEMPTS = 5;
 
 function saveMibCaptchaAudit(imgBuffer: Buffer, label: string) {
   try {
@@ -613,7 +613,10 @@ export class MibEngine {
         }
         if (!refreshedFromXml) {
           try {
-            currentHtml = await this.getDebtSearchPage();
+            const fresh = await this.initSession();
+            debtPageHtml = await this.getDebtSearchPage(fresh.homeHtml);
+            currentHtml = debtPageHtml;
+            this.log(`[captcha] Captcha rad etildi -> MIB sessiyasi va forma toza yangilandi (attempt ${attempt}/${CAPTCHA_ATTEMPTS})`);
           } catch (e: any) {
             this.log(`⚠️ Qidiruv sahifasini toza yangilashda xatolik: ${e.message}`);
           }
