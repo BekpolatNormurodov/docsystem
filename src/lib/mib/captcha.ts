@@ -26,8 +26,8 @@ const ONES: Ones[] = [
   { val: 5, regex: new RegExp(`${B_START}(?:[бкk6][еэeаa][шйy]|беи|бей|кей|баш|6аш|еш|бешш|сбен|besh|6esh|699|699a|69a|69|бeш)${B_END}`, 'i') },
   // 4: тўрт, турт, торт, тут, тўр, тур, тўрта, турта, турк, тўри, ёеёрти
   { val: 4, regex: new RegExp(`${B_START}(?:т[ўоoy]?[рp]?т[аa]?|турт[аa]?|торт[аa]?|тут|тўр|тур|турк|тўри|ёеёрти|to.?rt|tort|typt|topt|эўрт|еўрт|эр|тypт)${B_END}`, 'i') },
-  // 3: уч, у4, ул, уш, yч, uch, yu, y4, уз, ус, уг, tyes, yas, учи, уче, ушш, учун
-  { val: 3, regex: new RegExp(`${B_START}(?:[уўy][ч4лшзсг]|uch|yu|uy|tyes|yas|учи|уче|ушш|учун|y3|u4)${B_END}`, 'i') },
+  // 3: уч, у4, ул, уш, yч, uch, y4, уз, учи, уче, ушш, учун
+  { val: 3, regex: new RegExp(`${B_START}(?:[уўy][ч4лшзсг]|uch|y4|учи|уче|ушш|учун|y3|u4)${B_END}`, 'i') },
   // 2: икки, ики, иши, иш, икк, икс, ikki, икии, кири
   { val: 2, regex: new RegExp(`${B_START}(?:[инuйaа][кkш]{1,2}[инuй]?|иши|иш|икии|кири|ikki|iki|ikk|иккu|nккu|1кк1)${B_END}`, 'i') },
   // 1: бир, бири, бирга, бирта, бирт, би, бр, bup, pup, bir, biri, син, сир
@@ -151,10 +151,11 @@ export class CaptchaSolver {
     token = token.trim();
     const tLower = token.toLowerCase();
 
-    // Numeric digits match only if 1-2 digits and v <= 39, but standalone digits are checked strictly
+    // MIB captchalarida 0-9 sonlari har doim o'zbekcha so'z bilan yoziladi ("бир".."тўққиз"). Single digit (1..9) shovqin raqamlar inkor qilinadi (faqat 10-39 o'nlik raqamlari qabul qilinadi)
     if (/^\d{1,2}$/.test(token)) {
       const v = parseInt(token, 10);
-      if (v >= 0 && v <= 39) return v;
+      if (v >= 10 && v <= 39) return v;
+      return null;
     }
     if (/^(?:699|699a|69a|69)$/i.test(tLower)) return 5;
     if (/^(?:—?ғўкбкиз|ғўккиз|ўкбкиз|ўккиз)$/i.test(tLower)) return 9;
@@ -202,9 +203,8 @@ export class CaptchaSolver {
   evaluateExpression(text: string, is100px = false): string | null {
     if (!text) return null;
 
-    // Faqat '=' simvolidan Chap tomondagi matematik ifodani olamiz (tenglikdan keyingi shovqin raqamlarni inkor qilamiz)
-    let cleanText = text.split('=')[0]!.trim();
-    if (!cleanText) cleanText = text;
+    // MIB captchasida '=' belgisi ayirish ('-') amali o'rnida keladi: "Ўттиз = тўққиз" -> 30 - 9 = 21
+    let cleanText = text.replace(/=/g, ' - ').trim();
 
     // Compound word splitter: "ўнтўрт" -> "ўн тўрт", "ўнбеш" -> "ўн беш"
     cleanText = cleanText.replace(/(?:ўн|ун|он|ўз|ўзбек)(bir|biri|икки|ики|иши|уч|у4|ул|тўрт|турт|торт|тут|турк|беш|6еш|бей|олти|олты|онги|етти|этти|ети|саккиз|сакиз|тўққиз|тўккиз|туққиз|туккиз|ўккиз)/gi, 'ўн $1');

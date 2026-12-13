@@ -459,7 +459,7 @@ export class MibEngine {
       // captcha yechildi — Wicket formasi va Anti-Bot filtridan o'tish uchun maqbul insoniy pauza (800ms - 1200ms)
       await sleep(Math.floor(Math.random() * 400) + 800);
 
-      const postBody = new URLSearchParams({ [`${formId}_hf_0`]: '', pinfl: pinfl.trim(), secure_code: String(secureCode).trim(), submit_button: '1' }).toString();
+      const postBody = new URLSearchParams({ [`${formId}_hf_0`]: '', pinfl: pinfl.trim(), secure_code: String(secureCode).trim(), submit_button: '1', [buttonId]: '1' }).toString();
       const shortPath = cleanAjaxUrl.split('/').slice(-2).join('/');
       const t0 = Date.now();
       const postRes = await this.request(cleanAjaxUrl, {
