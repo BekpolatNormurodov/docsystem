@@ -263,8 +263,8 @@ async function stillRunning(reportId: number): Promise<boolean> {
   return !!r?.autoRun;
 }
 
-// Pipeline'да «uchishдаги» bitta bizники ish.
-interface Inflight { clientId: number; pinfl: string; workNumber: string; caseId: number; verifyFormAction: string; markerId: number; simId: string; requestedAt: number; tried: Set<string>; tries: number }
+// Pipeline'da «uchishdagi» bitta bizniki ish — o'z PINFL'iga tegishli izolyatsiyalangan MibEngine (sticky IP + JSESSIONID) bilan birga saqlanadi.
+interface Inflight { clientId: number; pinfl: string; workNumber: string; caseId: number; verifyFormAction: string; markerId: number; simId: string; requestedAt: number; tried: Set<string>; tries: number; engine: MibEngine }
 
 export async function runMibReportJob(jobId: number): Promise<void> {
   const job = await prisma.job.findUnique({ where: { id: jobId }, select: { params: true } });
@@ -334,12 +334,14 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   }
 
   try {
-    // mib.uz sessiya ochilmoqda
+    // mib.uz sessiya ochilmoqda (boshlang'ich ulanish tekshiruvi)
     await bootSession();
+    engine.close(); // ulanish tasdiqlandi — sticky IP'ni ishchi slotlarga bo'shatamiz
     log('▶ Boshlandi — mib.uz sessiyasi tayyor');
   } catch (e) {
     // Boshida ham ulanish bo'lmasa run yopilmaydi — kutib qayta urinadi (STOP bosilsa chiqadi).
     const ok = await waitForConnection(`mib.uz sessiyasi ochilmadi: ${(e as Error).message}`);
+    engine.close();
     if (!ok) {
       LAST_HALT.delete(reportId);
       await prisma.mibReport.update({ where: { id: reportId }, data: { autoRun: false, runJobId: null } }).catch(() => {});
@@ -353,8 +355,9 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   let consecErrIds: number[] = [];
   const bump = async () => { processed += 1; await prisma.job.update({ where: { id: jobId }, data: { progress: processed } }).catch(() => {}); };
 
-  // Pipeline holati
+  // Pipeline holati (Step-2 da har bir PINFL o'zining alohida MibEngine = 1 sticky IP + 1 JSESSIONID sessiyasiga ega)
   const inflight: Inflight[] = [];
+  const clientEngines = new Map<number, MibEngine>(); // clientId → shu PINFLning barcha SMS'lari tugaguncha qulflangan sessiya
   const remaining = new Map<number, number>();  // clientId → tugallanmagan bizники ish soni
   const smsBad = new Map<number, boolean>();     // clientId → biror SMS kelmadi
   const cliAttempt = new Map<number, number>();  // clientId → shu urinish raqami
@@ -454,6 +457,12 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   if (sims.length > 1) log(`SIM: ${sims.map(simName).join(', ')} · ${perSimMode() ? `parallel ${windowCap()} SMS` : `umumiy pool ${windowCap()} SMS (slotlar oʻrganilmoqda)`}`);
 
   async function finalizeClient(clientId: number, pinfl: string): Promise<void> {
+    const ce = clientEngines.get(clientId);
+    if (ce) {
+      ce.sessionLocked = false;
+      ce.close();
+      clientEngines.delete(clientId);
+    }
     const bad = smsBad.get(clientId);
     const attemptNo = cliAttempt.get(clientId) ?? 1;
     const m = cliMeta.get(clientId) ?? { cases: 0, ours: 0, other: 0 };
@@ -471,22 +480,19 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     await bump();
   }
 
-  // Bitta kodni bitta ishga kiritib ko'radi. TO'G'RI kod DETAL (ijrochi nomi) chiqqanidan bilinadi; noto'g'ri
-  // bo'lsa kod consume QILINMAYDI (boshqa ishniki bo'lishi mumkin) va ish urinishi sanaladi.
+  // Bitta kodni o'sha ishning O'Z PINFL MibEngine sessiyasiga (aynan o'sha JSESSIONID + sticky IP) kiritib ko'radi.
   async function attemptCode(item: Inflight, row: { id: number; code: string; sim: string | null; raw: string | null }): Promise<boolean> {
     item.tried.add(row.code); item.tries += 1;
     try {
-      const step19Url = await engine.submitSmsCode(item.verifyFormAction, row.code);
-      const d = await engine.fetchExecutionDetails(step19Url);
+      const step19Url = await item.engine.submitSmsCode(item.verifyFormAction, row.code);
+      const d = await item.engine.fetchExecutionDetails(step19Url);
       const valid = !!(d && d.executor && d.executor.name && d.executor.name !== 'Nomaʼlum');
       if (!valid) return false;
       await prisma.mibSms.update({ where: { id: row.id }, data: { consumed: true } }).catch(() => {});
-      // Parser namunasi: summalar (I/H summasi, qoldiq) sahifadan to'g'ri o'qilayotganini tekshirish uchun
-      // 10 daqiqada bir marta oxirgi TO'G'RI detal sahifasi saqlanadi (bitta fayl, ustidan yoziladi).
-      if (Date.now() - lastSampleAt > 10 * 60_000 && engine.lastDetailHtml) {
+      if (Date.now() - lastSampleAt > 10 * 60_000 && item.engine.lastDetailHtml) {
         lastSampleAt = Date.now();
         const dir = path.join(MIB_ROOT, '_debug');
-        void fs.promises.mkdir(dir, { recursive: true }).then(() => fs.promises.writeFile(path.join(dir, 'step19.html'), engine.lastDetailHtml)).catch(() => {});
+        void fs.promises.mkdir(dir, { recursive: true }).then(() => fs.promises.writeFile(path.join(dir, 'step19.html'), item.engine.lastDetailHtml)).catch(() => {});
       }
       // Belgisiz SMS to'g'ri chiqdi — u qaysi slotdan kelgan bo'lsa, o'sha slot SHU SIMniki. O'rganamiz:
       // webhook keyingi SMS'larni o'zi SIMga bog'laydi va har SIMga alohida oyna ochiladi (tezlik ×N).
@@ -522,14 +528,75 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     }
   }
 
-  // Bazada kutayotgan (inflight) ishlar uchun yangi kelgan SMS bormi — bo'lsa DARHOL hammasini yutib olamiz!
-  async function drainAllArrived(): Promise<void> {
-    while (inflight.length > 0) {
-      const minMarker = Math.min(...inflight.map((x) => x.markerId));
-      const waitingSms = await prisma.mibSms.count({ where: { id: { gt: minMarker }, consumed: false, code: { not: '' } } });
-      if (waitingSms === 0) break;
-      await drainOldest();
-      engine.sessionLocked = inflight.length > 0;
+  // Mutex bilan himoyalangan tezkor SMS qabul qilgich (bloklamaydi: kelgan kodlarni va muddati o'tganlarni DARHOL yakunlaydi).
+  let drainingPromise: Promise<void> | null = null;
+  async function drainOnce(): Promise<void> {
+    if (drainingPromise) return drainingPromise;
+    drainingPromise = (async () => {
+      try {
+        while (inflight.length > 0) {
+          checkStalls(Date.now());
+          const minMarker = Math.min(...inflight.map((it) => it.markerId));
+          const rows = await prisma.mibSms.findMany({
+            where: { consumed: false, id: { gt: minMarker }, NOT: { code: '' } },
+            select: { id: true, code: true, sim: true, raw: true, createdAt: true },
+            orderBy: { id: 'asc' }, take: 60,
+          });
+          let progressed = false;
+          for (const row of rows) {
+            const cands = inflight.filter((it) => it.markerId < row.id && !it.tried.has(row.code) && it.tries < MAX_CODE_TRIES && (!row.sim || row.sim === it.simId));
+            if (cands.length === 0) {
+              const lm = row.sim ? simLastMiss.get(row.sim) : undefined;
+              const isLate = !!lm && row.createdAt.getTime() >= lm.reqAt && Date.now() - lm.at < 5 * 60_000;
+              if (row.sim && isLate && !lateSeen.has(row.id) && Date.now() - row.createdAt.getTime() < 60_000) {
+                lateSeen.add(row.id);
+                const cur = simExtra.get(row.sim) ?? 0;
+                if (cur < SIM_TIMEOUT_MAX_MS) {
+                  simExtra.set(row.sim, Math.min(SIM_TIMEOUT_MAX_MS, cur + 60_000));
+                  const sm = sims.find((x) => x.id === row.sim);
+                  if (sm) log(`⏸ ${simName(sm)} — SMS kech kelyapti, kutish ${Math.round(simTimeout(sm.id) / 60_000)} daq`);
+                }
+              }
+              continue;
+            }
+            const order = [...cands.filter((c) => c.tries < MAX_CODE_TRIES - 1), ...cands.filter((c) => c.tries >= MAX_CODE_TRIES - 1)];
+            for (const it of order) {
+              if (!inflight.includes(it)) continue;
+              if (await attemptCode(it, row)) {
+                inflight.splice(inflight.indexOf(it), 1);
+                const lat = simLat.get(it.simId) ?? []; lat.push(Date.now() - it.requestedAt); if (lat.length > 30) lat.shift(); simLat.set(it.simId, lat);
+                await finishCase(it, true);
+                progressed = true;
+                break;
+              }
+            }
+          }
+          const now = Date.now();
+          for (;;) {
+            const dead = inflight.find((it) => it.tries >= MAX_CODE_TRIES || now > it.requestedAt + simTimeout(it.simId));
+            if (!dead) break;
+            inflight.splice(inflight.indexOf(dead), 1);
+            await finishCase(dead, false);
+            progressed = true;
+          }
+          checkStalls(Date.now());
+          publish();
+          if (!progressed) break;
+        }
+      } finally {
+        drainingPromise = null;
+      }
+    })();
+    return drainingPromise;
+  }
+
+  // Kamida 1 ta SMS o'rni bo'shaguncha kutadi (fon smsWatcherLoop bilan to'qnashmaydi).
+  async function waitOneSlot(): Promise<void> {
+    const before = inflight.length;
+    if (before === 0) return;
+    while (inflight.length >= before && inflight.length > 0) {
+      await drainOnce();
+      if (inflight.length >= before && inflight.length > 0) await sleep(1500);
     }
   }
 
@@ -562,62 +629,6 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   //   • kod faqat O'Z SIMidagi (belgisiz bo'lsa — istalgan) va kod kelishidan OLDIN so'ralgan ishlarga beriladi;
   //   • so'rov tartibida — eng eski kutayotgan ishga birinchi (SMS'lar odatda shu tartibda keladi);
   //   • har ishda oxirgi urinish O'Z kodi uchun saqlanadi: 2 ta noto'g'ri urinishi bo'lgan ishga kod faqat
-  //     boshqa nomzod qolmaganda beriladi;
-  //   • kodi kelgan birinchi ish tugaydi (navbat kutilmaydi), muddati o'tgani «kelmadi» bo'ladi.
-  //   idle — kod hali kelmagan paytda bajariladigan ish (parallel rejimda: navbatdagi mijozning RO'YXATINI olish).
-  //   SMS kutish vaqti bekor ketmaydi; true qaytarsa ish bajarildi (kutish shart emas).
-  async function drainOldest(idle?: () => Promise<boolean>): Promise<void> {
-    while (inflight.length) {
-      checkStalls(Date.now()); // har aylanishda — kodlar uzluksiz kelsa ham jimib qolgan SIM aniqlansin
-      const minMarker = Math.min(...inflight.map((it) => it.markerId));
-      const rows = await prisma.mibSms.findMany({
-        where: { consumed: false, id: { gt: minMarker }, NOT: { code: '' } },
-        select: { id: true, code: true, sim: true, raw: true, createdAt: true },
-        orderBy: { id: 'asc' }, take: 60,
-      });
-      for (const row of rows) {
-        const cands = inflight.filter((it) => it.markerId < row.id && !it.tried.has(row.code) && it.tries < MAX_CODE_TRIES && (!row.sim || row.sim === it.simId));
-        if (cands.length === 0) {
-          // Egasiz kod: shu SIMning ishi allaqachon «kelmadi» bo'lgan — SMS kech kelyapti. Shu SIM kutishini uzaytiramiz.
-          // FAQAT shu run'da «kelmadi» deb yopilgan ishning kodi bo'lishi mumkin bo'lsa (kod o'sha ish so'ralgandan
-          // KEYIN va yopilganidan ko'p o'tmay kelgan). Aks holda bu — restartdan oldingi run so'ragan SMS'ning
-          // kodi: har restartdan keyin 5-6 ta shunday kod kelib, kutish bekorga 6 daqiqagacha cho'zilardi va
-          // SIMning 3 ta joyi 6 daqiqadan band bo'lib qolardi (2026-11-24 logi: SIM 1 — 8 so'rov, Ucell — 82).
-          const lm = row.sim ? simLastMiss.get(row.sim) : undefined;
-          const isLate = !!lm && row.createdAt.getTime() >= lm.reqAt && Date.now() - lm.at < 5 * 60_000;
-          if (row.sim && isLate && !lateSeen.has(row.id) && Date.now() - row.createdAt.getTime() < 60_000) {
-            lateSeen.add(row.id);
-            const cur = simExtra.get(row.sim) ?? 0;
-            if (cur < SIM_TIMEOUT_MAX_MS) {
-              simExtra.set(row.sim, Math.min(SIM_TIMEOUT_MAX_MS, cur + 60_000));
-              const sm = sims.find((x) => x.id === row.sim);
-              if (sm) log(`⏸ ${simName(sm)} — SMS kech kelyapti, kutish ${Math.round(simTimeout(sm.id) / 60_000)} daq`);
-            }
-          }
-          continue;
-        }
-        // Oxirgi urinishni o'z kodi uchun saqlash: avval 2 tadan kam xato qilganlar.
-        const order = [...cands.filter((c) => c.tries < MAX_CODE_TRIES - 1), ...cands.filter((c) => c.tries >= MAX_CODE_TRIES - 1)];
-        for (const it of order) {
-          if (!inflight.includes(it)) continue;
-          if (await attemptCode(it, row)) {
-            inflight.splice(inflight.indexOf(it), 1);
-            const lat = simLat.get(it.simId) ?? []; lat.push(Date.now() - it.requestedAt); if (lat.length > 30) lat.shift(); simLat.set(it.simId, lat);
-            await finishCase(it, true);
-            return;
-          }
-        }
-      }
-      // Muddati o'tgan yoki urinishlari tugagan ish — «kelmadi».
-      const now = Date.now();
-      const dead = inflight.find((it) => it.tries >= MAX_CODE_TRIES || now > it.requestedAt + simTimeout(it.simId));
-      if (dead) { inflight.splice(inflight.indexOf(dead), 1); await finishCase(dead, false); return; }
-      checkStalls(now);
-      publish();
-      if (!(idle && (await stillRunning(reportId)) && (await idle().catch(() => false)))) await sleep(2000);
-    }
-  }
-
   async function finishCase(item: Inflight, ok: boolean): Promise<void> {
     { const sm = sims.find((x) => x.id === item.simId); if (sm) { const st = stat(sm); if (ok) { st.ok += 1; st.lastOkAt = Date.now(); } else st.miss += 1; } }
     const simTag = sims.length > 1 ? ` · ${simName(sims.find((x) => x.id === item.simId) ?? { label: item.simId, phone: '' })}` : '';
@@ -650,31 +661,16 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     if (rem <= 0) await finalizeClient(item.clientId, item.pinfl);
   }
 
-  // Saqlagich: MAX_CONSEC_ERRORS (5) ta ketma-ket xato bo'lsa — proksini yangisiga almashtiradi,
-  // mijozlarni PENDINGga qaytaradi va darhol toza IP bilan davom etadi (1 daqiqalik pauzasiz).
+  // Saqlagich: MAX_CONSEC_ERRORS (5) ta ketma-ket tarmoq xatosi bo'lsa — mijozlarni PENDINGga qaytaradi.
   async function tripBreaker(clientId: number, msg: string): Promise<boolean> {
     consecErrIds.push(clientId);
     if (consecErrIds.length < MAX_CONSEC_ERRORS) return false;
-    // «Uchishdagi» ishlar eski sessiyaga bog'liq — kutishdan oldin tugatib olamiz (aks holda SMS'i yo'qoladi).
-    while (inflight.length) await drainOldest();
+    while (inflight.length) await waitOneSlot();
     const n = consecErrIds.length;
-    // Faqat 4 urinishga yetmagan (attempts < 4) mijozlarni PENDING da qoldiramiz, checkedAt ni buzmaymiz!
     await prisma.mibClient.updateMany({ where: { id: { in: consecErrIds }, attempts: { lt: 4 } }, data: { status: 'PENDING' } });
     consecErrIds = [];
-
-    if (engine.proxyUrl) {
-      log(`↻ ${n} ta ketma-ket xato · proxy va sessiya yangilanmoqda...`);
-      engine.rotateProxy();
-      try {
-        await bootSession();
-      } catch (e: any) {
-        log(`⚠️ Yangi proksi sessiyasini ochishda xato: ${e.message}`);
-      }
-      return true;
-    }
-
-    await waitForConnection(`mib.uz bilan ulanish uzildi — ${n} ta mijoz ketma-ket xato berdi (${msg}). Mijozlar navbatda qoldi`);
-    return true; // STOP bosilgan bo'lsa asosiy sikl `stillRunning` orqali o'zi chiqadi
+    log(`↻ ${n} ta ketma-ket tarmoq xatosi (${msg.slice(0, 80)}) · yangi sticky IP proksilar bilan davom etilmoqda...`);
+    return true;
   }
 
   // Mijozning mib.uz'dan qaytgan ijro ishlarini bazaga TEZ va YO'QOTISHSIZ (batch createMany + joyida update) saqlash.
@@ -913,10 +909,9 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   //   'detail' → detal kerak bo'lgan mijoz (SMS bilan): avval qayta navbatdagi, so'ng ro'yxati olingan-u
   //   bizniki ishi detalsiz turgan mijoz. mode berilmasa — oddiy rejim (navbatdagi keyingi mijoz).
   async function searchAndQueue(mode?: 'list' | 'detail'): Promise<boolean> {
-    // Agar navbatdagi SMS inflight soni 6 taga yetgan bo'lsa (SIM buffer to'lgan),
-    // yangi mijoz qidirmay, avval kutilayotgan SMSlarni to'liq qabul qilib olamiz (throttling):
-    if (inflight.length >= 6) {
-      await drainOldest();
+    await drainOnce();
+    if (inflight.length >= windowCap()) {
+      await waitOneSlot();
     }
 
     // Round-Robin Balansli Navbat: Avval umuman tekshirilmagan (attempts: 0),
@@ -939,11 +934,9 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         : (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))
           ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order }));
     if (!client) return false;
-    // Telefon raqami run davomida o'zgarishi mumkin (Sozlamalar). Har mijoz oldidan qayta o'qiymiz —
-    // aks holda run ESKI raqamga SMS so'rab, hamma ish «SMS kelmadi» bo'lib qolardi (2026-09-30).
+
     const fresh = await getMibConfig().catch(() => null);
     if (fresh) { cfg.deepDetail = fresh.deepDetail; cfg.twoPhase = fresh.twoPhase; }
-    // SIMlar ro'yxati ham (qo'shildi / o'chirildi / birinchi belgili SMS keldi → oyna kengayadi).
     const freshSims = await getActiveSims().catch(() => null);
     if (freshSims && simSig(freshSims) !== simSig(sims)) {
       sims = freshSims;
@@ -951,25 +944,28 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       publish();
     }
     const attemptNo = (client.attempts ?? 0) + 1;
-    // 2 BOSQICH (Sozlamalar): mijoz BIRINCHI marta tekshirilayotganda faqat ishlar RO'YXATI olinadi (SMS'siz).
-    // Detail rejimida (mode === 'detail') esa listOnly majburan FALSE bo'ladi, aks holda SMS yuborish o'rniga mijoz darhol DONE bo'lib chiqib ketardi.
     const listOnly = mode === 'detail' ? false : (cfg.deepDetail && sims.length > 0 && (mode === 'list' || (mode === undefined && cfg.twoPhase && (client.attempts ?? 0) === 0)));
-    // mijoz qidirilmoqda
-    // Profilaktik sessiya rotatsiyasi: SMS «uchishda» yo'q bo'lsa va sessiya eskirgan (>=15 daq yoki >=35 so'rov)
-    // bo'lsa, WAF Soft Rate-Limit kelishidan OLDIN yangi sticky IP + toza JSESSIONID ochamiz.
-    if (inflight.length === 0 && engine.needsSessionRefresh()) {
-      log(`↻ Sessiya profilaktik yangilanmoqda (${engine.sessionRequests} soʻrov, ${Math.round((Date.now() - engine.sessionCreatedAt) / 60_000)} daq)`);
-      engine.rotateProxy();
-      try { await bootSession(); } catch (e: any) { log(`⚠️ Profilaktik sessiya xatosi: ${e.message}`); }
-    }
+
     await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'RUNNING', attempts: { increment: 1 } } });
-    // Step-2 da kutilayotgan SMS bo'lsa (inflight > 0), engine IP va JSESSIONID ni qulflaymiz!
-    engine.sessionLocked = inflight.length > 0;
+
+    // HAR BIR STEP-2 PINFL O'ZINING SHAXSIY IZOLYATSIYALANGAN SESSIYASIDA (1 sticky IP + 1 JSESSIONID) ISHLAYDI:
+    // boshqa PINFLning qidiruvi yoki xatosi bu PINFLning kutayotgan SMS verify_form sessiyasiga mutlaqo tegmaydi!
+    const pinflEngine = new MibEngine(cfg.baseUrl, { captcha, log });
     try {
-      debtPage = await engine.getDebtSearchPage((await engine.request('/home').then((r) => r.text())));
-      const search = await engine.searchDebtsByPinfl(client.pinfl, debtPage);
+      let { homeHtml } = await pinflEngine.initSession();
+      let pinflDebtPage = await pinflEngine.getDebtSearchPage(homeHtml);
+      if (!/id="tab_pinfl"|Wicket\.Ajax/i.test(pinflDebtPage)) {
+        pinflEngine.rotateProxy();
+        ({ homeHtml } = await pinflEngine.initSession());
+        pinflDebtPage = await pinflEngine.getDebtSearchPage(homeHtml);
+      }
+      if (!/id="tab_pinfl"|Wicket\.Ajax/i.test(pinflDebtPage)) {
+        throw new Error('mib.uz PINFL qidiruv formasini qaytarmadi (blok yoki texnik ishlar)');
+      }
+      const search = await pinflEngine.searchDebtsByPinfl(client.pinfl, pinflDebtPage);
 
       if (!search.success) {
+        pinflEngine.close();
         const currentAttempts = (client.attempts ?? 0) + 1;
         const reason = search.message || 'qidiruv muvaffaqiyatsiz';
         const exhausted = currentAttempts >= 4;
@@ -984,39 +980,27 @@ export async function runMibReportJob(jobId: number): Promise<void> {
           }
         } else {
           log(`↻ ${client.pinfl} · PENDING (${currentAttempts}/4) · ${reason}`);
-          // 1-bosqich muvaffaqiyatsiz bo'lsa checkedAt=null qoladi (2-bosqichga soxta o'tmasin).
           await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'PENDING', attempts: currentAttempts, checkedAt: client.checkedAt ?? null, error: reason.slice(0, 180) } });
         }
-
-        // Faqat haqiqiy tarmoq/WAF/rate-limit xatosida proxy almashtiriladi;
-        // agar inflight SMS bo'lsa avval ular eski IP+JSESSIONID da tugatiladi!
         const isProxyOrWaf = /WAF|proxy|timeout|socket|network|401|429|403|502|503|rate|ECONNRESET|ETIMEDOUT/i.test(reason);
-        if (engine.proxyUrl && isProxyOrWaf) {
-          while (inflight.length) await drainOldest();
-          engine.sessionLocked = false;
-          engine.rotateProxy();
-          try {
-            await bootSession();
-          } catch (e: any) {
-            log(`⚠️ Yangi sessiyani boshlashda xato: ${e.message}`);
-          }
-          if (await tripBreaker(client.id, reason)) return true;
-        } else if (inflight.length === 0) {
-          // Faqat inflight SMS YO'Q paytida toza sessiya ochamiz (inflight bor bo'lsa JSESSIONID saqlanadi!)
-          try { await bootSession(); } catch { /* ignore */ }
-        }
-        await bump(); return true;
+        if (isProxyOrWaf && (await tripBreaker(client.id, reason))) return true;
+        return true;
       }
-      consecErrIds = []; // mib.uz to'g'ri javob berdi — ulanish joyida
+
+      consecErrIds = [];
       if (!search.cases || search.cases.length === 0) {
+        pinflEngine.close();
         log(`${client.pinfl} — MIBda qarzi yoʻq`);
-        await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'CLEAN', fio2: search.fio || null, totalDebt: search.totalDebt || null, currentDebt: search.currentDebt || null, checkedAt: new Date(), error: null } });
-        await bump(); return true;
+        await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'CLEAN', attempts: 0, fio2: search.fio || null, totalDebt: search.totalDebt || null, currentDebt: search.currentDebt || null, checkedAt: new Date(), error: null } });
+        await bump();
+        return true;
       }
+
       await prisma.mibClient.update({ where: { id: client.id }, data: { fio2: search.fio || null, totalDebt: search.totalDebt || null, currentDebt: search.currentDebt || null } });
       const synced = await syncClientCases(client.id, search.cases, listOnly);
       const { ours, other, reused, ourItems } = synced;
       if (listOnly) {
+        pinflEngine.close();
         const needStep2 = ours > 0 && cfg.twoPhase && cfg.deepDetail && sims.length > 0;
         await prisma.mibClient.update({
           where: { id: client.id },
@@ -1029,42 +1013,43 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         });
         log(`${client.pinfl} ≡ ${synced.total} ijro · bizniki ${ours} (${needStep2 ? '2-bosqich navbatga' : 'yakunlandi'})`);
         if (!needStep2) await bump();
-        await sleep(inflight.length ? 400 : 1200);
         return true;
       }
+
       if (reused) log(`${client.pinfl} · ${reused} ta ish detali qayta ishlatildi (SMS'siz), yangi: ${ourItems.length}`);
       cliMeta.set(client.id, { cases: search.cases.length, ours, other });
       cliAttempt.set(client.id, attemptNo);
-      if (ourItems.length === 0) { await finalizeClient(client.id, client.pinfl); return true; }
+      if (ourItems.length === 0) {
+        pinflEngine.close();
+        await finalizeClient(client.id, client.pinfl);
+        return true;
+      }
+
+      // Shu PINFL ostidagi barcha ishlar va SMS kodlar bitguncha bu MibEngine (IP + JSESSIONID) qulflanadi!
+      pinflEngine.sessionLocked = true;
+      clientEngines.set(client.id, pinflEngine);
       remaining.set(client.id, ourItems.length);
-      // SMS so'rovlarini KETMA-KET yuboramiz (bitta sessiyada xavfsiz) — kutishlari keyin ustma-ust bo'ladi.
-      // OVERFILL'ni oldini olamiz: bitta mijozда ko'p (>SMS_WINDOW) bizniki ish bo'lsa, hammasini birdan
-      // «uchishга» qo'ymaymiz — aks holda pooldа SMS_WINDOW'дан ko'p kod bo'lib, MAX_CODE_TRIES=3
-      // ichida to'g'ri kod sinalmay qolishi mumkin edi (2026-09-17 audit). Oyna to'lsa — eng eskisini tugatamiz.
+
       for (const it of ourItems) {
-        while (inflight.length >= windowCap()) await drainOldest();
-        // Bo'sh SIM: eng kam yuklangani. Hammasi band bo'lsa — eng eski ishni tugatib joy ochamiz.
+        while (inflight.length >= windowCap()) await waitOneSlot();
         let sim = pickSim();
-        while (!sim && inflight.length) { await drainOldest(); sim = pickSim(); }
+        while (!sim && inflight.length) { await waitOneSlot(); sim = pickSim(); }
         sim ??= usableSims()[0] ?? sims[0]!;
-        // Bitta telefon: SMS so'rovlari orasida kamida SMS_GAP_MS.
         const gap = lastSmsReqAt + SMS_GAP_MS - Date.now();
         if (gap > 0) await sleep(gap);
         const markerId = await maxSmsId();
-        // SMS haqiqatan so'ralganiga ishonch: captcha rad etilsa sahifa yangidan ochilib qayta so'raladi (3 marta).
-        let sms: Awaited<ReturnType<typeof engine.prepareAndRequestSms>> | null = null;
+        let sms: Awaited<ReturnType<typeof pinflEngine.prepareAndRequestSms>> | null = null;
         let notReq = '';
         for (let tryNo = 1; tryNo <= 3 && !sms; tryNo++) {
-          try { sms = await engine.prepareAndRequestSms(it.monitoringUrl, client.pinfl, it.workNumber, sim.phone); }
+          try { sms = await pinflEngine.prepareAndRequestSms(it.monitoringUrl, client.pinfl, it.workNumber, sim.phone); }
           catch (e) {
             if (!(e instanceof MibSmsNotRequested)) throw e;
             notReq = e.message;
-            if (e.kind !== 'captcha') break; // limit / raqam / xizmat — qayta urinish foyda bermaydi
+            if (e.kind !== 'captcha') break;
             await sleep(1500);
           }
         }
         if (!sms) {
-          // SMS so'ralmadi — SIM aybdor emas (statistikasiga yozilmaydi); ish detalsiz qoladi, mijoz qayta navbatga.
           log(`${client.pinfl} · ${it.workNumber} ✗ ${notReq}`);
           smsBad.set(client.id, true);
           await prisma.mibCase.updateMany({ where: { id: it.caseId }, data: { error: notReq.slice(0, 180) } }).catch(() => {});
@@ -1074,8 +1059,11 @@ export async function runMibReportJob(jobId: number): Promise<void> {
           continue;
         }
         lastSmsReqAt = Date.now();
-        inflight.push({ clientId: client.id, pinfl: client.pinfl, workNumber: it.workNumber, caseId: it.caseId, verifyFormAction: sms.verifyFormAction, markerId, simId: sim.id, requestedAt: Date.now(), tried: new Set(), tries: 0 });
-        engine.sessionLocked = true; // shu PINFL ostidagi barcha ishlar va SMS'lar tugaguncha 1 ta IP + JSESSIONID qulflanadi
+        inflight.push({
+          clientId: client.id, pinfl: client.pinfl, workNumber: it.workNumber, caseId: it.caseId,
+          verifyFormAction: sms.verifyFormAction, markerId, simId: sim.id, requestedAt: Date.now(),
+          tried: new Set(), tries: 0, engine: pinflEngine,
+        });
         { const st = stat(sim); st.requested += 1; st.lastReqAt = Date.now(); }
         publish();
         log(`${client.pinfl} · ${it.workNumber} → SMS${sims.length > 1 ? ` · ${simName(sim)}` : ''}`);
@@ -1084,96 +1072,147 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     } catch (e) {
       const msg = (e as Error).message || String(e);
       log(`${client.pinfl} ✗ ${msg.slice(0, 160)}`);
-      // Texnik xatolik (WAF, proxy, tarmoq, 502/503/429) va urinish < 4 bo'lsa PENDING da qoladi
-      // (checkedAt buzilmaydi); 4 urinish tugasa FAILED bo'lib boshqa mijozlarni ushlab turmaydi.
-      const currentAttempts = (client.attempts ?? 0) + 1;
-      const isTransient = /WAF|proxy|timeout|socket|network|fetch failed|UND_ERR|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|aborted|401|429|403|502|503/i.test(msg);
-      const keepPending = isTransient && currentAttempts < 4;
-      const hasStep1List = !!client.checkedAt;
-      await prisma.mibClient.update({
-        where: { id: client.id },
-        data: {
-          status: keepPending ? 'PENDING' : hasStep1List ? 'DONE' : 'FAILED',
-          error: (keepPending ? msg : hasStep1List ? `Detal olinmadi (${currentAttempts}/4): ${msg}` : msg).slice(0, 180),
-          ...(keepPending || hasStep1List ? {} : { checkedAt: new Date() }),
-        }
-      });
-      // Sessiyani ALMASHTIRISHDAN OLDIN «uchishдаги» ishларни tugatamiz: ularning verify-formasi ESKI
-      // sessiya (JSESSIONID)ga bog'liq — yangi sessiya cookie bilan yuborilsa mib.uz uni tanimaydi va
-      // SMS'i kelgan bo'lsa ham «kelmadi» bo'lib buziladi (2026-09-17 audit). Eski sessiyada tugatib olamiz.
-      while (inflight.length) await drainOldest();
-      engine.sessionLocked = false;
-      if (await tripBreaker(client.id, msg)) return true;
-      try { engine.close(); engine = new MibEngine(cfg.baseUrl, { captcha, log }); await bootSession(); } catch { /* keyingi tick */ }
+      // Agar bu mijozning biron SMS'i uchishda bo'lmasa, sessiyasini darhol yopamiz;
+      // aks holda uchishdagi ishlari o'z sessiyasida tugab finalizeClient'da yopiladi.
+      if (!inflight.some((x) => x.clientId === client.id)) {
+        pinflEngine.sessionLocked = false;
+        pinflEngine.close();
+        clientEngines.delete(client.id);
+        remaining.delete(client.id); smsBad.delete(client.id); cliAttempt.delete(client.id); cliMeta.delete(client.id);
+        const currentAttempts = (client.attempts ?? 0) + 1;
+        const isTransient = /WAF|proxy|timeout|socket|network|fetch failed|UND_ERR|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|aborted|401|429|403|502|503/i.test(msg);
+        const keepPending = isTransient && currentAttempts < 4;
+        const hasStep1List = !!client.checkedAt;
+        await prisma.mibClient.update({
+          where: { id: client.id },
+          data: {
+            status: keepPending ? 'PENDING' : hasStep1List ? 'DONE' : 'FAILED',
+            error: (keepPending ? msg : hasStep1List ? `Detal olinmadi (${currentAttempts}/4): ${msg}` : msg).slice(0, 180),
+            ...(keepPending || hasStep1List ? {} : { checkedAt: new Date() }),
+          },
+        });
+      } else {
+        // Ba'zi ishlari inflight'ga tushgan, qolganlarida istisno chiqdi — remaining'ni moslaymiz
+        const activeCnt = inflight.filter((x) => x.clientId === client.id).length;
+        smsBad.set(client.id, true);
+        remaining.set(client.id, activeCnt);
+      }
+      await tripBreaker(client.id, msg);
       return true;
     }
   }
 
+  // ── HAQIQIY 3 OQIMLI PARALLEL KONVEYER ────────────────────────────────────
+  //   1) smsWatcherLoop: har 1.5 soniyada bazaga kelgan SMS OTP kodlarni DARHOL o'z PINFL sessiyasida tasdiqlaydi;
+  //   2) step1Loop: 8 ta alohida sticky IP slotida 1-bosqich (checkedAt: null) ro'yxatlarini to'xtovsiz oladi;
+  //   3) step2Loop: 1-bosqichni ushlab qolmasdan parallel ravishda 6 talik SMS oynasini (2 SIM × 3) to'ldirib boradi.
   try {
-    let noMore = false;
-    while (await stillRunning(reportId)) {
-      // 2-bosqich (SMS detal): avval kelib bo'lgan barcha SMS kodlarni DARHOL tasdiqlaymiz (WAF'ga uchrashidan oldin!)
-      if (inflight.length > 0) await drainAllArrived();
-      // Keyin har siklda ko'pi bilan windowCap() (6) ta urinish bilan SMS oynasini to'ldiramiz
-      // (agar bir nechtasi o'tmasa ham 1-bosqich to'xtab qolmaydi, ikkalasi muvozanatli ishlaydi).
-      if (cfg.twoPhase && cfg.deepDetail && sims.length) {
-        let detailTries = 0;
-        while (inflight.length < windowCap() && detailTries < windowCap() && (await stillRunning(reportId))) {
-          detailTries += 1;
-          const queuedDetail = await searchAndQueue('detail');
-          if (inflight.length > 0) await drainAllArrived();
-          if (!queuedDetail) break;
-        }
+    let step1Finished = false;
+    let workersDone = false;
+
+    const smsWatcherLoop = async () => {
+      while (!workersDone || inflight.length > 0) {
+        if (inflight.length > 0) await drainOnce().catch(() => {});
+        if (workersDone && inflight.length === 0) break;
+        await sleep(1500);
       }
+    };
 
-      // 1-bosqich (ro'yxat): warm sessiyalar puli orqali parallel yangi PENDING mijozlar olinadi
-      const pendingBatch = await prisma.mibClient.findMany({
-        where: { reportId, status: 'PENDING', checkedAt: null },
-        orderBy: [{ attempts: 'asc' }, { id: 'asc' }],
-        take: STEP1_SLOTS,
-      });
-
-      if (pendingBatch.length > 0) {
-        log(`⚡️ ${pendingBatch.length} ta PINFL parallel (warm sessiya bilan) ishga tushirilmoqda...`);
+    const step1Loop = async () => {
+      while (await stillRunning(reportId)) {
+        const pendingBatch = await prisma.mibClient.findMany({
+          where: { reportId, status: 'PENDING', checkedAt: null },
+          orderBy: [{ attempts: 'asc' }, { id: 'asc' }],
+          take: STEP1_SLOTS,
+        });
+        if (pendingBatch.length === 0) break;
+        log(`⚡️ 1-bosqich: ${pendingBatch.length} ta PINFL parallel (warm sticky IP bilan) tekshirilmoqda...`);
         await Promise.all(pendingBatch.map(async (c, idx) => {
           if (idx > 0) await sleep(idx * 250);
           return executePinflSearchParallel(c, idx);
         }));
-        if (inflight.length > 0) {
-          await drainAllArrived();
-          if (inflight.length > 0) await drainOldest();
-          engine.sessionLocked = inflight.length > 0;
-        }
-        continue;
       }
-      if (inflight.length === 0) {
-        // SMS kelmagan mijoz finalizeClient'da qayta PENDING bo'ladi — bu `noMore`dan KEYIN sodir bo'lishi
-        // mumkin. Tekshirmasak run oxiridagi qayta urinishlar hech qachon bajarilmay «Toʻxtatildi» bo'lardi
-        // (2026-09-28: BEKTOSHEV 1/3 da qolib ketdi). Urinishlar MAX_SMS_ATTEMPTS bilan cheklangan — cheksiz emas.
-        if (noMore && (await prisma.mibClient.count({ where: { reportId, status: 'PENDING' } })) > 0) { noMore = false; continue; }
-        // Navbat tugadi. BIZNIKI ishi detalsiz qolgan mijozlar (SMS 3 urinishda ham kelmagan) yana bir bor
-        // qayta tortiladi — «detal baribir olinsin». Cheklangan: har mijoz jami MAX_DETAIL_ATTEMPTS martagacha.
-        if (noMore && cfg.deepDetail && sims.length) {
-          const again = await requeueMissingDetail(reportId);
-          if (again) { log(`↻ ${again} ta mijozda bizniki ish detalsiz qolgan — qayta tortiladi`); noMore = false; continue; }
-        }
-        break; // hech narsa qolmadi
-      }
-      await drainOldest();
-      if (!(await stillRunning(reportId))) break;
-      if (cfg.intervalSec > 0) await sleep(Math.min(cfg.intervalSec, 5) * 1000); // yengil oraliq
-    }
-    // Qolgan «uchishдаги»larni tugatamiz.
-    while (inflight.length) await drainOldest();
+      step1Finished = true;
+    };
 
+    const step2Loop = async () => {
+      while (await stillRunning(reportId)) {
+        const liveCfg = await getMibConfig().catch(() => null);
+        if (liveCfg) { cfg.deepDetail = liveCfg.deepDetail; cfg.twoPhase = liveCfg.twoPhase; }
+        if (!(cfg.deepDetail && sims.length > 0)) {
+          if (step1Finished) break;
+          await sleep(3000);
+          continue;
+        }
+        await drainOnce();
+        if (inflight.length >= windowCap()) {
+          await sleep(1500);
+          continue;
+        }
+        const mode = cfg.twoPhase ? 'detail' : undefined;
+        const queued = await searchAndQueue(mode);
+        if (queued) continue;
+
+        // Hozircha 2-bosqich navbatda mijoz yo'q:
+        if (!step1Finished) {
+          // 1-bosqich hali yangi mijozlarni tekshirib 2-bosqichga uzatyapti — qisqa kutib yana qaraymiz
+          await sleep(2000);
+          continue;
+        }
+        // 1-bosqich tugagan: «uchishdagi» SMS'lar bitishini kutamiz (ular orasida qayta PENDING bo'ladigani chiqishi mumkin)
+        if (inflight.length > 0) {
+          await waitOneSlot();
+          continue;
+        }
+        const again = await requeueMissingDetail(reportId);
+        if (again > 0) {
+          log(`↻ ${again} ta mijozda bizniki ish detalsiz qolgan — qayta tortiladi`);
+          continue;
+        }
+        const leftDetail = await prisma.mibClient.count({
+          where: {
+            reportId,
+            status: 'PENDING',
+            ...(cfg.twoPhase ? { checkedAt: { not: null } } : {}),
+            attempts: { lt: MAX_DETAIL_ATTEMPTS },
+          },
+        });
+        if (leftDetail > 0) continue;
+        break;
+      }
+    };
+
+    if (cfg.twoPhase || !cfg.deepDetail || sims.length === 0) {
+      await Promise.all([
+        (async () => {
+          await Promise.all([step1Loop(), step2Loop()]);
+          workersDone = true;
+        })(),
+        smsWatcherLoop(),
+      ]);
+    } else {
+      step1Finished = true;
+      await Promise.all([
+        (async () => {
+          await step2Loop();
+          workersDone = true;
+        })(),
+        smsWatcherLoop(),
+      ]);
+    }
+
+    // STOP bosilgan bo'lsa yarim yo'ldagi RUNNING mijozlarni PENDING holatiga qaytaramiz
+    await prisma.mibClient.updateMany({ where: { reportId, status: 'RUNNING' }, data: { status: 'PENDING' } });
     const remainingCnt = await prisma.mibClient.count({ where: { reportId, status: 'PENDING' } });
     await prisma.mibReport.update({ where: { id: reportId }, data: { autoRun: false, runJobId: null } });
     await prisma.job.update({ where: { id: jobId }, data: { status: 'DONE', message: remainingCnt ? 'Toʻxtatildi' : 'Yakunlandi' } }).catch(() => {});
-    LAST_HALT.delete(reportId); // kutish paytida STOP bosilgan bo'lsa «kutilmoqda» belgisi qolib ketmasin
+    LAST_HALT.delete(reportId);
     log(`■ Tugadi · ${processed} ta tekshirildi · ${remainingCnt} qoldi`);
   } finally {
     engine.close();
     for (const s of step1Pool) s.engine?.close();
+    for (const ce of clientEngines.values()) { ce.sessionLocked = false; ce.close(); }
+    clientEngines.clear();
     await persistStat(true).catch(() => {});
     await (captcha as { terminate?: () => Promise<void> }).terminate?.().catch(() => {});
     RUN_INFO.delete(reportId);
