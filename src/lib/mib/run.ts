@@ -932,6 +932,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         }
         lastSmsReqAt = Date.now();
         inflight.push({ clientId: client.id, pinfl: client.pinfl, workNumber: it.workNumber, caseId: it.caseId, verifyFormAction: sms.verifyFormAction, markerId, simId: sim.id, requestedAt: Date.now(), tried: new Set(), tries: 0 });
+        engine.sessionLocked = true; // shu PINFL ostidagi barcha ishlar va SMS'lar tugaguncha 1 ta IP + JSESSIONID qulflanadi
         { const st = stat(sim); st.requested += 1; st.lastReqAt = Date.now(); }
         publish();
         log(`${client.pinfl} · ${it.workNumber} → SMS${sims.length > 1 ? ` · ${simName(sim)}` : ''}`);
@@ -990,7 +991,10 @@ export async function runMibReportJob(jobId: number): Promise<void> {
           if (idx > 0) await sleep(idx * 250);
           return executePinflSearchParallel(c);
         }));
-        if (inflight.length > 0) await drainOldest();
+        if (inflight.length > 0) {
+        await drainOldest();
+        engine.sessionLocked = inflight.length > 0;
+      }
         continue;
       }
       if (inflight.length === 0) {
