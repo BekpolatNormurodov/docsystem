@@ -248,20 +248,20 @@ export class MibEngine {
     else if (url.startsWith('/')) targetUrl = `${this.baseUrl}${url}`;
     else targetUrl = `${this.baseUrl}/${url}`;
 
+    const isAjax = options.headers?.['x-requested-with'] === 'XMLHttpRequest' || options.headers?.['X-SC'] === '1';
     const headers: Record<string, string> = {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36',
-      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+      'Accept': isAjax ? 'application/xml, text/xml, */*; q=0.01' : 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
       'Accept-Language': 'uz-UZ,uz;q=0.9,ru-RU;q=0.8,ru;q=0.7,en-US;q=0.6,en;q=0.5',
       'Cache-Control': 'no-cache',
       'Pragma': 'no-cache',
       'Sec-Ch-Ua': '"Google Chrome";v="123", "Not:A-Brand";v="8", "Chromium";v="123"',
       'Sec-Ch-Ua-Mobile': '?0',
       'Sec-Ch-Ua-Platform': '"Windows"',
-      'Sec-Fetch-Dest': 'document',
-      'Sec-Fetch-Mode': 'navigate',
+      'Sec-Fetch-Dest': isAjax ? 'empty' : 'document',
+      'Sec-Fetch-Mode': isAjax ? 'cors' : 'navigate',
       'Sec-Fetch-Site': 'same-origin',
-      'Sec-Fetch-User': '?1',
-      'Upgrade-Insecure-Requests': '1',
+      ...(isAjax ? {} : { 'Sec-Fetch-User': '?1', 'Upgrade-Insecure-Requests': '1' }),
       'Cookie': this.getCookieHeader(),
       ...(options.headers || {}),
     };
