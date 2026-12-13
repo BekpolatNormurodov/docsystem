@@ -661,6 +661,75 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     return true; // STOP bosilgan bo'lsa asosiy sikl `stillRunning` orqali o'zi chiqadi
   }
 
+  // Multi-Worker Parallel PINFL Pipeline: har bir parallel so'rov o'zining shaxsiy MibEngine va sticky proxy si bilan ishlaydi
+  async function executePinflSearchParallel(client: { id: number; pinfl: string; attempts?: number | null; checkedAt?: Date | null }): Promise<boolean> {
+    const localEngine = new MibEngine(cfg.baseUrl, { captcha, log, proxyUrl: proxyManager.getProxy() });
+    try {
+      const { homeHtml } = await localEngine.initSession();
+      const debtPageHtml = await localEngine.getDebtSearchPage(homeHtml);
+      const search = await localEngine.searchDebtsByPinfl(client.pinfl, debtPageHtml);
+      
+      if (!search.success) {
+        const currentAttempts = (client.attempts ?? 0) + 1;
+        const reason = search.message || 'qidiruv muvaffaqiyatsiz';
+        const exhausted = currentAttempts >= 4;
+        if (exhausted) {
+          log(`${client.pinfl} ✗ FAILED (${currentAttempts}/4 urinish) · ${reason}`);
+          await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'FAILED', attempts: currentAttempts, checkedAt: new Date(), error: reason.slice(0, 180) } });
+        } else {
+          log(`↻ ${client.pinfl} · PENDING (${currentAttempts}/4) · ${reason}`);
+          await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'PENDING', attempts: currentAttempts, checkedAt: client.checkedAt ?? null, error: reason.slice(0, 180) } });
+        }
+        return true;
+      }
+
+      consecErrIds = [];
+      if (!search.cases || search.cases.length === 0) {
+        log(`${client.pinfl} — MIBda qarzi yoʻq`);
+        await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'CLEAN', fio2: search.fio || null, totalDebt: search.totalDebt || null, currentDebt: search.currentDebt || null, checkedAt: new Date(), error: null } });
+        return true;
+      }
+
+      await prisma.mibClient.update({ where: { id: client.id }, data: { fio2: search.fio || null, totalDebt: search.totalDebt || null, currentDebt: search.currentDebt || null } });
+      const fresh = await prisma.mibCase.findMany({
+        where: { clientId: client.id, archivedAt: null, detailFetchedAt: { gte: new Date(Date.now() - DETAIL_REUSE_MS) } },
+        orderBy: { detailFetchedAt: 'desc' },
+      });
+      const reuse = new Map<string, (typeof fresh)[number]>();
+      const liveWns = new Set(search.cases.map((c) => c.workNumber));
+      for (const r of fresh) if (liveWns.has(r.workNumber) && !reuse.has(r.workNumber)) reuse.set(r.workNumber, r);
+      const keepIds = [...reuse.values()].map((r) => r.id);
+      await prisma.mibCase.deleteMany({ where: { clientId: client.id, archivedAt: null, id: { notIn: keepIds } } });
+      
+      let ours = 0, other = 0;
+      for (const c of search.cases) {
+        const credStr = (c.creditor ?? '').trim();
+        const f0 = resolveCreditor(credStr);
+        const isOurs = credStr === '' ? true : (f0.isTarget || creditorIsOurs(credStr, firmWordsList));
+        const prev = reuse.get(c.workNumber);
+        if (prev) {
+          await prisma.mibCase.updateMany({ where: { id: prev.id }, data: { monitoringUrl: c.monitoringUrl ?? prev.monitoringUrl } });
+          if (isOurs || prev.isTargetFirm) ours += 1; else other += 1;
+          continue;
+        }
+        const caseRow = await prisma.mibCase.create({ data: { clientId: client.id, workNumber: c.workNumber, monitoringUrl: c.monitoringUrl ?? null, creditor: c.creditor ?? null, firmName: f0.name, firmInn: f0.inn, isTargetFirm: f0.isTarget } });
+        if (!isOurs) { other += 1; await prisma.mibCase.updateMany({ where: { id: caseRow.id }, data: { error: 'Boshqa kreditor — detal olinmadi' } }); continue; }
+        ours += 1;
+        await prisma.mibCase.updateMany({ where: { id: caseRow.id }, data: { error: 'Detal navbatda (2-bosqich)' } });
+      }
+
+      await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'DONE', checkedAt: new Date(), error: ours ? 'Roʻyxat olindi — detal navbatda' : null } });
+      log(`${client.pinfl} ≡ ${search.cases.length} ijro · bizniki ${ours} (roʻyxat)`);
+      return true;
+    } catch (e: any) {
+      log(`${client.pinfl} ✗ ${e.message?.slice(0, 160)}`);
+      await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'PENDING', error: e.message?.slice(0, 180) } });
+      return true;
+    } finally {
+      localEngine.close();
+    }
+  }
+
   // Bitta PENDING mijozни qidirib, bizники ishlarига SMS so'raydi (pipeline'ga qo'shadi).
   // false → PENDING mijoz qolmadi.
   //   mode — PARALLEL 2 bosqich uchun (2026-11-24): 'list' → faqat ro'yxati hali olinmagan mijoz (SMS'siz);
@@ -891,9 +960,19 @@ export async function runMibReportJob(jobId: number): Promise<void> {
           break;                                           // ikkalasi ham tugadi
         }
         await drainOldest(() => searchAndQueue('list'));
-        // Har tugagan koddan keyin BITTA mijozning ro'yxati. Faqat «bo'sh vaqt»ga tayanib bo'lmaydi: kodlar
-        // uzluksiz kelsa (jonli: 4 daqiqada 79 kod) bo'sh vaqt umuman bo'lmay, ro'yxat to'xtab qolgan edi.
-        if (await stillRunning(reportId)) await searchAndQueue('list');
+        // Har tugagan koddan keyin 8 ta parallel oqimda yangi mijozlar ro'yxati alohida IP va alohida sessiya bilan olinadi:
+        if (await stillRunning(reportId)) {
+          const pendingClients = await prisma.mibClient.findMany({
+            where: { reportId, status: 'PENDING', attempts: 0 },
+            orderBy: [{ id: 'asc' }],
+            take: 8,
+          });
+          if (pendingClients.length > 0) {
+            await Promise.all(pendingClients.map((c) => executePinflSearchParallel(c)));
+          } else {
+            await searchAndQueue('list');
+          }
+        }
         continue;
       }
       // Oynani to'ldiramiz: SMS_WINDOW ta ish «uchishда» bo'lguncha yangi mijozларни qidiramiz.
