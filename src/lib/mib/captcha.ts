@@ -1,6 +1,7 @@
 import { createWorker, Worker } from 'tesseract.js';
 import path from 'path';
 import os from 'os';
+import zlib from 'zlib';
 
 const LANG_PATH = path.join(process.cwd(), 'data');
 
@@ -13,25 +14,124 @@ interface Ones {
 }
 
 const ONES: Ones[] = [
-  // 9: тўққиз, тўккиз, туққиз, туккиз, тоққиз, токкиз, ўққиз, ўккиз, уккиз, ўкқиз, ғўкбкиз, ғўккиз
-  { val: 9, regex: new RegExp(`${B_START}(?:т[ўоoy]?[қк]{1,2}[инuй]?з|ту[қк]{1,2}[инuй]?з|то[қк]{1,2}[инuй]?з|[ўу][қк]{1,2}[инuй]?з|—?ғўк[бк]?киз|ўк[бк]?киз|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm)${B_END}`, 'i') },
-  // 8: саккиз, сакиз, соккиз, сокиз, саккыз, сзкиз
-  { val: 8, regex: new RegExp(`${B_START}(?:[сcёеэўu]?[аоa]?[кk]{1,2}[инuй]?з|сакиз|соккиз|сокиз|sakkiz|cakkiz)${B_END}`, 'i') },
-  // 7: етти, этти, ети, эти, етту, yetti
-  { val: 7, regex: new RegExp(`${B_START}(?:[еэaаж]?[ет][ттинuй]{1,2}[инuйс]?|етти|этти|ети|эти|yetmish|yetti|etti|etta|peta|petta)${B_END}`, 'i') },
-  // 6: олти, олты, оати, оали, бодти, одти, olti
-  { val: 6, regex: new RegExp(`${B_START}(?:олт[инuй]?|олты|бодти|бодт|оали|оати|одти|olti|ofty|ofti)${B_END}`, 'i') },
-  // 5: беш, 6еш, бей, кей, беи, баш, 6аш, еш, 699
-  { val: 5, regex: new RegExp(`${B_START}(?:[бкk6][еэeаa][шйy]|беи|бей|кей|баш|6аш|еш|besh|6esh|699|699a|69a|69)${B_END}`, 'i') },
-  // 4: тўрт, турт, торт, тут, тўр, тур, тўрта, турта, турк
-  { val: 4, regex: new RegExp(`${B_START}(?:т[ўоoy]?[рp]?т[аa]?|турт[аa]?|торт[аa]?|тут|тўр|тур|турк|to.?rt|tort|typt|topt|эўрт|еўрт|эр)${B_END}`, 'i') },
-  // 3: уч, у4, ул, уш, yч, uch, yu, y4, уз, ус, уг, tyes, yas
-  { val: 3, regex: new RegExp(`${B_START}(?:[уўy][ч4лшзсг]|uch|yu|uy|tyes|yas)${B_END}`, 'i') },
-  // 2: икки, ики, иши, иш, икк, икс, ikki
-  { val: 2, regex: new RegExp(`${B_START}(?:[инuйaа][кkш]{1,2}[инuй]?|иши|иш|ikki|iki|ikk)${B_END}`, 'i') },
+  // 9: тўққиз, тўккиз, туққиз, туккиз, тоққиз, токкиз, ўққиз, ўккиз, уккиз, ўкқиз, ғўкбкиз, ғўккиз, тоқи, туқи
+  { val: 9, regex: new RegExp(`${B_START}(?:т[ўоoy]?[қк]{1,2}[инuй]?з|ту[қк]{1,2}[инuй]?з|то[қк]{1,2}[инuй]?з|[ўу][қк]{1,2}[инuй]?з|—?ғўк[бк]?киз|ўк[бк]?киз|тоқи|туқи|тўқи|to.?qqiz|tokkiz|toqqiz|tyk|tykk|tykkm)${B_END}`, 'i') },
+  // 8: саккиз, сакиз, соккиз, сокиз, саккыз, сзкиз, саки, соки
+  { val: 8, regex: new RegExp(`${B_START}(?:[сcёеэўu]?[аоa]?[кk]{1,2}[инuй]?з|сакиз|соккиз|сокиз|саки|соки|сакк|sakkiz|cakkiz)${B_END}`, 'i') },
+  // 7: етти, этти, ети, эти, етту, yetti, етис, эттис
+  { val: 7, regex: new RegExp(`${B_START}(?:[еэaаж]?[ет][ттинuй]{1,2}[инuйс]?|етти|этти|ети|эти|етис|эттис|yetmish|yetti|etti|etta|peta|petta)${B_END}`, 'i') },
+  // 6: олти, олты, онги, онти, бодти, одти, olti, оли, олт
+  { val: 6, regex: new RegExp(`${B_START}(?:олт[инuй]?|олты|онги|онти|бодти|бодт|оали|оати|одти|оли|олт|olti|ofty|ofti)${B_END}`, 'i') },
+  // 5: беш, 6еш, бей, кей, беи, баш, 6аш, еш, 699, бешш
+  { val: 5, regex: new RegExp(`${B_START}(?:[бкk6][еэeаa][шйy]|беи|бей|кей|баш|6аш|еш|бешш|besh|6esh|699|699a|69a|69)${B_END}`, 'i') },
+  // 4: тўрт, турт, торт, тут, тўр, тур, тўрта, турта, турк, тўри
+  { val: 4, regex: new RegExp(`${B_START}(?:т[ўоoy]?[рp]?т[аa]?|турт[аa]?|торт[аa]?|тут|тўр|тур|турк|тўри|to.?rt|tort|typt|topt|эўрт|еўрт|эр)${B_END}`, 'i') },
+  // 3: уч, у4, ул, уш, yч, uch, yu, y4, уз, ус, уг, tyes, yas, учи, уче, ушш
+  { val: 3, regex: new RegExp(`${B_START}(?:[уўy][ч4лшзсг]|uch|yu|uy|tyes|yas|учи|уче|ушш)${B_END}`, 'i') },
+  // 2: икки, ики, иши, иш, икк, икс, ikki, икии, кири
+  { val: 2, regex: new RegExp(`${B_START}(?:[инuйaа][кkш]{1,2}[инuй]?|иши|иш|икии|кири|ikki|iki|ikk)${B_END}`, 'i') },
   // 1: бир, бири, бирга, бирта, бирт, би, бр, bup, pup, bir, biri, син, сир
   { val: 1, regex: new RegExp(`${B_START}(?:б[инuй]?р[инuйаa]?|бирта|бирт|би|бр|bup|pup|bir|biri|син|сир|бuр|бup)${B_END}`, 'i') },
 ];
+
+function paethPredictor(a: number, b: number, c: number): number {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
+export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 175, scale = 3): Buffer {
+  if (!buf || buf.length < 54 || buf[0] !== 0x89 || buf[1] !== 0x50) return buf;
+  try {
+    const width = buf.readUInt32BE(16);
+    const height = buf.readUInt32BE(20);
+    const colorType = buf[25];
+
+    let pos = 8;
+    const idatChunks: Buffer[] = [];
+    while (pos < buf.length) {
+      const len = buf.readUInt32BE(pos);
+      const type = buf.toString('ascii', pos + 4, pos + 8);
+      if (type === 'IDAT') idatChunks.push(buf.subarray(pos + 8, pos + 8 + len));
+      pos += 12 + len;
+    }
+    const decompressed = zlib.inflateSync(Buffer.concat(idatChunks));
+
+    const bpp = colorType === 6 ? 4 : (colorType === 2 ? 3 : 1);
+    const stride = width * bpp;
+    const rowLen = 1 + stride;
+
+    const rawPixels = Buffer.alloc(height * stride);
+
+    for (let y = 0; y < height; y++) {
+      const filter = decompressed[y * rowLen];
+      const rowIn = y * rowLen + 1;
+      const rowOut = y * stride;
+      const prevOut = (y - 1) * stride;
+
+      for (let x = 0; x < stride; x++) {
+        const curr = decompressed[rowIn + x];
+        const left = x >= bpp ? rawPixels[rowOut + x - bpp] : 0;
+        const up = y > 0 ? rawPixels[prevOut + x] : 0;
+        const upLeft = (y > 0 && x >= bpp) ? rawPixels[prevOut + x - bpp] : 0;
+
+        let val = curr;
+        if (filter === 1) val = (curr + left) & 0xff;
+        else if (filter === 2) val = (curr + up) & 0xff;
+        else if (filter === 3) val = (curr + Math.floor((left + up) / 2)) & 0xff;
+        else if (filter === 4) val = (curr + paethPredictor(left, up, upLeft)) & 0xff;
+
+        rawPixels[rowOut + x] = val;
+      }
+    }
+
+    const outW = width * scale;
+    const outH = height * scale;
+    const rowSize = Math.floor((outW * 3 + 3) / 4) * 4;
+    const pixelArraySize = rowSize * outH;
+    const fileSize = 54 + pixelArraySize;
+
+    const bmp = Buffer.alloc(fileSize);
+    bmp.write('BM', 0);
+    bmp.writeUInt32LE(fileSize, 2);
+    bmp.writeUInt32LE(54, 10);
+    bmp.writeUInt32LE(40, 14);
+    bmp.writeInt32LE(outW, 18);
+    bmp.writeInt32LE(-outH, 22);
+    bmp.writeUInt16LE(1, 26);
+    bmp.writeUInt16LE(24, 28);
+    bmp.writeUInt32LE(pixelArraySize, 34);
+
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = (y * width + x) * bpp;
+        const r = rawPixels[idx]!;
+        const g = rawPixels[idx + 1]!;
+        const b = rawPixels[idx + 2]!;
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        const v = lum < threshold ? 0 : 255;
+
+        for (let sy = 0; sy < scale; sy++) {
+          const outY = y * scale + sy;
+          const rowStart = 54 + outY * rowSize;
+          for (let sx = 0; sx < scale; sx++) {
+            const outX = (x * scale + sx) * 3;
+            bmp[rowStart + outX] = v;
+            bmp[rowStart + outX + 1] = v;
+            bmp[rowStart + outX + 2] = v;
+          }
+        }
+      }
+    }
+    return bmp;
+  } catch {
+    return buf;
+  }
+}
 
 export class CaptchaSolver {
   private worker: Worker | null = null;
@@ -57,16 +157,15 @@ export class CaptchaSolver {
     if (/^(?:699|699a|69a|69)$/i.test(tLower)) return 5;
     if (/^(?:—?ғўкбкиз|ғўккиз|ўкбкиз|ўккиз)$/i.test(tLower)) return 9;
     if (/^(?:уни|ўни)$/i.test(tLower)) return 11;
-    if (/^(?:йирир|йирирм|дигиома|шиғиома|пая|fea)$/i.test(tLower)) return 20;
+    if (/^(?:йирир|йирирм|дигиома|шиғиома|пая|fea|ййрарма|машинага)$/i.test(tLower)) return 20;
 
     if (/^(?:vuetta|vuette|vuetti|uetta)$/i.test(token)) return 17;
     if (/^(?:vuech|vue4|yuech)$/i.test(token)) return 13;
     if (/^(?:vuebir|yubir|yrpup|vupup|ўнббир|ўнбир|онбир|унбир|уни|ўни)$/i.test(token)) return 11;
     if (/(?:^|\b)(?:нол|нул|nol|zero|нопь)(?:$|\b)/i.test(token)) return 0;
 
-    // Direct check for standalone 20 or 10 before ONES loop
-    if (/(?:йигирма|йигир|иеирма|иигирма|yigirma|играет|пая|fea|дигиома|шиғиома|йирир)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|торт|тут|турк|беш|олти|етти|саккиз|тўққиз)/i.test(token)) return 20;
-    if (/(?:ўн|он|ун|уни|ўни|энг|on|yn|yн)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|торт|тут|турк|беш|олти|етти|саккиз|тўққиз)/i.test(token)) return 10;
+    if (/(?:йигирма|йигир|иеирма|иигирма|yigirma|играет|пая|fea|дигиома|шиғиома|йирир|ййрарма|машинага)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|торт|тут|турк|беш|олти|онги|онти|етти|саккиз|тўққиз)/i.test(token)) return 20;
+    if (/(?:ўн|он|ун|уни|ўни|энг|ўзан|on|yn|yн)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|торт|тут|турк|беш|олти|онги|онти|етти|саккиз|тўққиз)/i.test(token)) return 10;
 
     for (const one of ONES) {
       if (one.regex.test(token)) {
@@ -77,8 +176,8 @@ export class CaptchaSolver {
         if (/(?:елл[инu]к|элл[инu]к|эл[инu]к|ел[инu]к|ellik)/i.test(token)) return 50 + one.val;
         if (/(?:қирқ|к[инu]рқ|кырк|qirq|kirk)/i.test(token)) return 40 + one.val;
         if (/(?:ў[ттл]{1,2}[инuй]?з|отт[инuй]?з|утт[инuй]?з|утка|уту|ottiz)/i.test(token)) return 30 + one.val;
-        if (/(?:[aа]{1,2}r[nм][eе]|[йнрў][инuйaа][гвн][инuй]?[рмё][мае]|й[инuй]г[инuй]рма|йиларма|иеирма|иигирма|йигир|р[инuй]г[инuй]рма|yigirma|играет|пая|fea|дигиома|шиғиома|йирир)/i.test(token) && !/(?:тўрт|турт|торт|тут|турк)/i.test(token)) return 20 + one.val;
-        if (/(?:ўн|он|ун|унге|ўнге|уни|ўни|энг|on|yn|yн)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|беш|олти|етти|саккиз|тўққиз)/i.test(token)) return 10 + one.val;
+        if (/(?:[aа]{1,2}r[nм][eе]|[йнрў][инuйaа][гвн][инuй]?[рмё][мае]|й[инuй]г[инuй]рма|йиларма|иеирма|иигирма|йигир|р[инuй]г[инuй]рма|yigirma|играет|пая|fea|дигиома|шиғиома|йирир|ййрарма|машинага)/i.test(token) && !/(?:тўрт|турт|торт|тут|турк)/i.test(token)) return 20 + one.val;
+        if (/(?:ўн|он|ун|унге|ўнге|уни|ўни|энг|ўзан|on|yn|yн)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|торт|тут|турк|беш|олти|онги|онти|етти|саккиз|тўққиз)/i.test(token)) return 10 + one.val;
         return one.val;
       }
     }
@@ -89,16 +188,16 @@ export class CaptchaSolver {
     if (/(?:олтм[инu]ш|олтмыш|алтм[инu]ш|oltmish)/i.test(token)) return 60;
     if (/(?:елл[инu]к|элл[инu]к|эл[инu]к|ел[инu]к|ellik)/i.test(token)) return 50;
     if (/(?:қирқ|к[инu]рқ|кырк|qirq|kirk)/i.test(token)) return 40;
-    if (/(?:ў[ттл]{1,2}[инuй]?з|отт[инuй]?з|утт[инuй]?з|утка|уту|ottiz)/i.test(token)) return 30;
-    if (/(?:[aа]{1,2}r[nм][eе]|[йнрў][инuйaа][гвн][инuй]?[рмё][мае]|й[инuй]г[инuй]рма|йиларма|иеирма|иигирма|йигир|р[инuй]г[инuй]рма|yigirma|играет|пая|fea|дигиома|шиғиома|йирир)/i.test(token) && !/(?:тўрт|турт|торт|тут|турк)/i.test(token)) return 20;
-    if (/(?:ўн|он|ун|уни|ўни|энг|on|yn|yн)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|беш|олти|етти|саккиз|тўққиз)/i.test(token)) return 10;
+    if (/(?:ўттиз|оттиз|уттиз|ottiz)/i.test(token)) return 30;
+    if (/(?:[aа]{1,2}r[nм][eе]|[йнрў][инuйaа][гвн][инuй]?[рмё][мае]|й[инuй]г[инuй]рма|йиларма|иеирма|иигирма|йигир|р[инuй]г[инuй]рма|yigirma|играет|пая|fea|дигиома|шиғиома|йирир|ййрарма|машинага)/i.test(token) && !/(?:тўрт|турт|торт|тут|турк)/i.test(token)) return 20;
+    if (/(?:ўн|он|ун|уни|ўни|энг|ўзан|on|yn|yн)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|торт|тут|турк|беш|олти|онги|онти|етти|саккиз|тўққиз)/i.test(token)) return 10;
     return null;
   }
 
   evaluateExpression(text: string, is100px = false): string | null {
     if (!text) return null;
 
-    let cleanText = text.replace(/((?:ўн|он|ун|йигирма|ўттиз|қирқ|еллик|олтмиш|етмиш|саксон|тўқсон))\s*[-—–]\s*((?:бир|икки|уч|тўрт|беш|олти|етти|саккиз|тўққиз|иши|ул))/gi, '$1 $2');
+    let cleanText = text.replace(/((?:ўн|он|ун|йигирма|ўттиз|қирқ|еллик|олтмиш|етмиш|саксон|тўқсон))\s*[-—–]\s*((?:бир|икки|уч|тўрт|беш|олти|онги|онти|етти|саккиз|тўққиз|иши|ул))/gi, '$1 $2');
     const hasExplicitPlus = /\+|қўш[инu]ш|qoshish|qushish|пл[юu]с|plus|[сc]$/i.test(cleanText);
     const hasExplicitMinus = /(?:\s[-—–]\s|ай[инu]р[инu]ш|ayirish|ол[инu]ш|olish|м[инu]нус|minus)/i.test(cleanText);
 
@@ -121,7 +220,7 @@ export class CaptchaSolver {
       if (/(?:еллик|эллик|ellik)/i.test(t)) return 50;
       if (/(?:қирқ|кирк)/i.test(t)) return 40;
       if (/(?:ўттиз|оттиз)/i.test(t)) return 30;
-      if (/(?:йигирма|йигир|иеирма|иигирма|yigirma|играет|пая|fea|дигиома|шиғиома|йирир)/i.test(t)) return 20;
+      if (/(?:йигирма|йигир|иеирма|иигирма|yigirma|играет|пая|fea|дигиома|шиғиома|йирир|ййрарма|машинага)/i.test(t)) return 20;
       return 10;
     };
 
@@ -129,7 +228,7 @@ export class CaptchaSolver {
       const token = tokens[i];
       if (/^(?:ай[инu]р[инu]ш|ayirish|ол[инu]ш|olish|м[инu]нус|minus|қўш[инu]ш|qoshish|qushish|пл[юu]с|plus)$/i.test(token)) continue;
 
-      const isTens = new RegExp(`${B_START}(?:ўн|он|ун|уни|ўни|энг|on|yn|yн|йигирма|й?[инuй]г[инuй]рма|йигир|иеирма|иигирма|yigirma|играет|пая|fea|дигиома|шиғиома|йирир|ўттиз|оттиз|қирқ|еллик|олтмиш|етмиш|саксон|тўқсон)${B_END}`, 'i').test(token) && !/(?:тўрт|турт|торт|тут|турк)/i.test(token);
+      const isTens = new RegExp(`${B_START}(?:ўн|он|ун|уни|ўни|энг|ўзан|on|yn|yн|йигирма|й?[инuй]г[инuй]рма|йигир|иеирма|иигирма|yigirma|играет|пая|fea|дигиома|шиғиома|йирир|ййрарма|машинага|ўттиз|оттиз|қирқ|еллик|олтмиш|етмиш|саксон|тўқсон)${B_END}`, 'i').test(token) && !/(?:тўрт|турт|торт|тут|турк)/i.test(token);
       const tensVal = getTensValue(token);
 
       if (isTens) {
@@ -155,7 +254,7 @@ export class CaptchaSolver {
       if (val !== null) parsedNumbers.push(val);
     }
 
-    const hasWordOrOp = /(?:нол|бир|икки|уч|тўрт|турт|беш|олти|етти|саккиз|тўққиз|туккиз|ўн|он|ун|йигирма|йигир|ўттиз|қирқ|еллик|олтмиш|етмиш|саксон|тўқсон|айир|қўш|minus|plus)/i.test(cleanText);
+    const hasWordOrOp = /(?:нол|бир|икки|уч|тўрт|турт|беш|олти|онги|онти|етти|саккиз|тўққиз|туккиз|ўн|он|ун|йигирма|йигир|ўттиз|қирқ|еллик|олтмиш|етмиш|саксон|тўқсон|айир|қўш|minus|plus)/i.test(cleanText);
     if (!hasWordOrOp) return null;
 
     const isValidMathResult = (v: number) => !isNaN(v) && v >= 1 && v <= 39;
@@ -175,6 +274,11 @@ export class CaptchaSolver {
     }
 
     if (n1 === null || n2 === null) return null;
+
+    // 2-qatorli (100px) captchalarda 1-son (n1) har doim 10 va undan katta (o'nlik) bo'ladi
+    if (is100px && n1 >= 1 && n1 <= 9) {
+      n1 = 10 + n1;
+    }
 
     let op = '+';
     if (hasExplicitPlus) {
@@ -206,12 +310,12 @@ export class CaptchaSolver {
         if (h >= 90) is100px = true;
       }
 
-      // 1-bosqich: 2 qatorli (100px) captchalarni to'g'ridan-to'g'ri RAW rasmdan top 52/bot 45 formatida o'qish
+      // 1-bosqich: 2 qatorli (100px) captchalarni to'g'ridan-to'g'ri RAW rasmdan top va bottom formatida o'qish
       if (is100px) {
         try {
           for (const [leftX, widthW] of [[10, 310], [0, 330], [20, 290]] as const) {
-            for (const [topH, botY] of [[52, 45], [48, 48], [50, 46]] as const) {
-              for (const psm of ['8', '13', '7', '6']) {
+            for (const [topH, botY] of [[52, 38], [52, 45], [48, 40], [50, 42], [45, 38]] as const) {
+              for (const psm of ['6', '8', '13', '7']) {
                 await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
                 const rT = await this.worker.recognize(imageBuffer, { rectangle: { left: leftX, top: 0, width: widthW, height: topH } });
                 const rB = await this.worker.recognize(imageBuffer, { rectangle: { left: leftX, top: botY, width: widthW, height: 100 - botY } });
@@ -233,15 +337,29 @@ export class CaptchaSolver {
 
       // 2-bosqich: RAW image buffer bo'yicha har xil PSM rejimlarida o'qish
       if (calculated === null) {
-        for (const psm of ['7', '8', '13', '6', '11']) {
+        for (const psm of ['6', '7', '8', '13', '11']) {
           await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
           const ret = await this.worker.recognize(imageBuffer);
           const txt = ret.data?.text?.trim() || '';
           if (process.env.DEBUG_CAPTCHA === 'true') {
             console.log(`[captcha debug] Pass 1 (raw, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
           }
-          const ans = this.evaluateExpression(txt, false);
+          const ans = this.evaluateExpression(txt, is100px);
           if (ans !== null) { calculated = ans; break; }
+        }
+      }
+
+      // 3-bosqich: Fallback — Preprocessed Binarized 3x BMP (Threshold 175)
+      if (calculated === null) {
+        const bmp175 = preprocessMibCaptchaToBmp(imageBuffer, 175, 3);
+        if (bmp175 && bmp175 !== imageBuffer) {
+          for (const psm of ['6', '8', '13', '7']) {
+            await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
+            const ret = await this.worker.recognize(bmp175);
+            const txt = ret.data?.text?.trim() || '';
+            const ans = this.evaluateExpression(txt, is100px);
+            if (ans !== null) { calculated = ans; break; }
+          }
         }
       }
     } catch {
