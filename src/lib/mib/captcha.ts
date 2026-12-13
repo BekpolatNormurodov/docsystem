@@ -183,7 +183,7 @@ export class CaptchaSolver {
         if (/(?:елл[инu]к|элл[инu]к|эл[инu]к|ел[инu]к|ellik)/i.test(token)) return 50 + one.val;
         if (/(?:қирқ|к[инu]рқ|кырк|qirq|kirk)/i.test(token)) return 40 + one.val;
         if (/(?:ў[ттл]{1,2}[инuй]?з|отт[инuй]?з|утт[инuй]?з|утка|уту|ottiz)/i.test(token)) return 30 + one.val;
-        if (/(?:[aа]{1,2}r[nм][eе]|[йнрў][инuйaа][гвн][инuй]?[рмё][мае]|й[инuй]г[инuй]рма|йиларма|иеирма|иигирма|йигир|р[инuй]г[инuй]рма|yigirma|играет|пая|fea|дигиома|шиғиома|йирир|ййрарма|машинага)/i.test(token) && !/(?:тўрт|турт|торт|тут|турк)/i.test(token)) return 20 + one.val;
+        if (/(?:йигирма|йигир|иеирма|иигирма|yigirma|дигиома|шиғиома|йирир|ййрарма|йигарма|йигирм|игирма|йигрма)/i.test(token) && !/(?:тўрт|турт|торт|тут|турк)/i.test(token)) return 20 + one.val;
         if (/(?:ўн|он|ун|унге|ўнге|уни|ўни|энг|ўзан|ри|on|yn|yн)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|торт|тут|турк|беш|олти|онги|онти|етти|саккиз|тўққиз)/i.test(token)) return 10 + one.val;
         return one.val;
       }
@@ -196,7 +196,7 @@ export class CaptchaSolver {
     if (/(?:елл[инu]к|элл[инu]к|эл[инu]к|ел[инu]к|ellik)/i.test(token)) return 50;
     if (/(?:қирқ|к[инu]рқ|кырк|qirq|kirk)/i.test(token)) return 40;
     if (/(?:ўттиз|оттиз|уттиз|ottiz)/i.test(token)) return 30;
-    if (/(?:[aа]{1,2}r[nм][eе]|[йнрў][инuйaа][гвн][инuй]?[рмё][мае]|й[инuй]г[инuй]рма|йиларма|иеирма|иигирма|йигир|р[инuй]г[инuй]рма|yigirma|играет|пая|fea|дигиома|шиғиома|йирир|ййрарма|машинага)/i.test(token) && !/(?:тўрт|турт|торт|тут|турк)/i.test(token)) return 20;
+    if (/(?:йигирма|йигир|иеирма|иигирма|yigirma|дигиома|шиғиома|йирир|ййрарма|йигарма|йигирм|игирма|йигрма)/i.test(token) && !/(?:тўрт|турт|торт|тут|турк)/i.test(token)) return 20;
     if (/(?:ўн|он|ун|уни|ўни|энг|ўзан|ри|on|yn|yн)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|торт|тут|турк|беш|олти|онги|онти|етти|саккиз|тўққиз)/i.test(token)) return 10;
     return null;
   }
@@ -381,7 +381,7 @@ export class CaptchaSolver {
             }
           }
         } catch { /* ignore */ }
-        return calculated;
+        if (calculated !== null) return calculated;
       }
 
       // 2-bosqich: RAW image buffer bo'yicha har xil PSM rejimlarida o'qish
