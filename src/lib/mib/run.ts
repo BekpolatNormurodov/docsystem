@@ -948,9 +948,12 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   try {
     let noMore = false;
     while (await stillRunning(reportId)) {
-      // 2-bosqich (SMS detal): avval SMS oynasini (windowCap) detal kutayotgan mijozlar bilan to'ldiramiz
+      // 2-bosqich (SMS detal): har siklda ko'pi bilan windowCap() (6) ta urinish bilan SMS oynasini to'ldiramiz
+      // (agar bir nechtasi o'tmasa ham 1-bosqich to'xtab qolmaydi, ikkalasi muvozanatli ishlaydi).
       if (cfg.twoPhase && cfg.deepDetail && sims.length) {
-        while (inflight.length < windowCap() && (await stillRunning(reportId))) {
+        let detailTries = 0;
+        while (inflight.length < windowCap() && detailTries < windowCap() && (await stillRunning(reportId))) {
+          detailTries += 1;
           const queuedDetail = await searchAndQueue('detail');
           if (!queuedDetail) break;
         }
