@@ -805,20 +805,21 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       slot.engine = new MibEngine(cfg.baseUrl, { captcha, log });
     }
     const eng = slot.engine;
-    if (eng.needsSessionRefresh()) {
-      if (eng.jsessionid) eng.rotateProxy();
-      const { homeHtml } = await eng.initSession();
+    const isValidDebtPage = (html: string) => /id="tab_pinfl"|Wicket\.Ajax/i.test(html);
+    if (!eng.needsSessionRefresh()) {
+      const homeHtml = await eng.request('/home').then((r) => r.text());
       const debtPageHtml = await eng.getDebtSearchPage(homeHtml);
-      if (!/id="tab_pinfl"|Wicket\.Ajax/i.test(debtPageHtml)) {
-        eng.rotateProxy();
-        const fresh = await eng.initSession();
-        return { engine: eng, debtPageHtml: await eng.getDebtSearchPage(fresh.homeHtml) };
-      }
-      return { engine: eng, debtPageHtml };
+      if (isValidDebtPage(debtPageHtml)) return { engine: eng, debtPageHtml };
+      // Sessiya eskirgan bo'lishi mumkin — avval o'sha sog'lom proksining o'zida toza sessiya ochib ko'ramiz
+      const sameProxySess = await eng.initSession();
+      const retryDebtHtml = await eng.getDebtSearchPage(sameProxySess.homeHtml);
+      if (isValidDebtPage(retryDebtHtml)) return { engine: eng, debtPageHtml: retryDebtHtml };
+    } else if (eng.jsessionid) {
+      eng.rotateProxy();
     }
-    const homeHtml = await eng.request('/home').then((r) => r.text());
+    const { homeHtml } = await eng.initSession();
     const debtPageHtml = await eng.getDebtSearchPage(homeHtml);
-    if (!/id="tab_pinfl"|Wicket\.Ajax/i.test(debtPageHtml)) {
+    if (!isValidDebtPage(debtPageHtml)) {
       eng.rotateProxy();
       const fresh = await eng.initSession();
       return { engine: eng, debtPageHtml: await eng.getDebtSearchPage(fresh.homeHtml) };
