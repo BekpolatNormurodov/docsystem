@@ -57,6 +57,12 @@ export class ProxyService {
 
   private async loadFromDb(): Promise<void> {
     try {
+      if (this.endpoints.length > 0) {
+        await prisma.mibProxyState.createMany({
+          data: this.endpoints.map(ep => ({ url: ep.url })),
+          skipDuplicates: true,
+        });
+      }
       const rows = await prisma.mibProxyState.findMany();
       const now = Date.now();
       const byUrl = new Map(rows.map(r => [r.url, r]));
