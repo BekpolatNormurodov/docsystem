@@ -415,6 +415,18 @@ export class MibEngine {
         // MIBda qarzdorlik yo'q — toza (runner yozadi)
         return { success: true, pinfl, fio: '', totalDebt: '0', currentDebt: '0', cases: [], step10Url: '' };
       }
+      // Qabul qilinmagan javob: mib.uz aynan NIMA deb qaytarganini logga yozamiz (diagnostika).
+      {
+        const feedback = (ajaxXml.match(/class="[^"]*(?:feedback|alert|error|invalid|message)[^"]*"[^>]*>([\s\S]{0,400}?)<\/(?:li|span|div|p)>/i) || [])[1] || '';
+        const plain = (feedback || ajaxXml)
+          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<!\[CDATA\[|\]\]>/g, ' ')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&[a-z#0-9]+;/gi, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        this.log(`[http] rad javobi (${postRes.status}, ${ajaxXml.length}B): ${plain.slice(0, 200) || '(matn yo\u02bbq)'}`);
+      }
       const newCidMatch = ajaxXml.match(/data-sc-captcha="([^"]+)"/i);
       if (newCidMatch) currentCaptchaCid = newCidMatch[1]!;
       const newImgMatch = ajaxXml.match(/src="([^"]*antiCache=[^"]*)"/i) || ajaxXml.match(/<img[^>]*src="([^"]+)"/i);
