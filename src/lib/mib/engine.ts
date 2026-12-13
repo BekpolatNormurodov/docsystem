@@ -14,7 +14,7 @@ import { formatProxyForLog } from '../proxy/proxy-service';
 const REDIRECTS = [301, 302, 303, 307, 308];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // mib.uz captchasi uchun max optimal urinishlar soni 4 ga oshirildi (har bir urinishda yangi Captcha CID keladi, muvaffaqiyat ehtimoli 99.6%).
-const CAPTCHA_ATTEMPTS = 1;
+const CAPTCHA_ATTEMPTS = 3;
 
 function saveMibCaptchaAudit(imgBuffer: Buffer, label: string) {
   try {
@@ -95,6 +95,7 @@ export class MibEngine {
   captchaSolver: CaptchaSolver;
   proxyUrl: string | null = null;
   private dispatcher: Dispatcher | undefined;
+  private secureClient: MibSecureClient | null = null;
   private log: (m: string) => void;
   private timeoutMs: number;
 
@@ -129,9 +130,17 @@ export class MibEngine {
     return false;
   }
 
+  private getSecureClient(): MibSecureClient {
+    if (!this.secureClient) {
+      this.secureClient = new MibSecureClient(this, `${this.baseUrl}/sc`);
+    }
+    return this.secureClient;
+  }
+
   public close(): void {
     const old = this.dispatcher as { close?: () => Promise<void> } | undefined;
     this.dispatcher = undefined;
+    this.secureClient = null;
     this.cookies.clear();
     this.jsessionid = '';
     if (old?.close) void old.close().catch(() => {});
@@ -142,9 +151,10 @@ export class MibEngine {
     if (nextProxy) {
       const old = this.dispatcher as { close?: () => Promise<void> } | undefined;
       if (old?.close) void old.close().catch(() => {});
-      // Yangi IP ga o'tganda eski JSESSIONID/cookie'lar tozalanadi (IP-sessiya to'qnashuvi bo'lmasin)
+      // Yangi IP ga o'tganda eski JSESSIONID/cookie'lar va /sc ECDH kalitlari tozalanadi
       this.cookies.clear();
       this.jsessionid = '';
+      this.secureClient = null;
       this.proxyUrl = nextProxy;
       try {
         this.dispatcher = new ProxyAgent(nextProxy);
@@ -250,6 +260,7 @@ export class MibEngine {
   async initSession(): Promise<{ jsessionid: string; homeHtml: string }> {
     this.cookies.clear();
     this.jsessionid = '';
+    this.secureClient = null;
     this.sessionCreatedAt = Date.now();
     this.sessionRequests = 0;
     const res = await this.request('');
@@ -335,10 +346,7 @@ export class MibEngine {
       let cleanAjaxUrl = new URL(ajaxUrl, `${this.baseUrl}/${baseUrl}`).href;
 
       let currentCaptchaCid = (tabHtml.match(/data-sc-captcha="([^"]+)"/i) || [])[1];
-      let secureClient: MibSecureClient | null = null;
-      if (currentCaptchaCid) {
-        secureClient = new MibSecureClient(this, `${this.baseUrl}/sc`);
-      }
+      const secureClient = currentCaptchaCid ? this.getSecureClient() : null;
 
       let currentCaptchaImg: string | null = null;
       // MIB captchasi uchun aniq teg selektori: alt="Защитный код", data-sc-captcha yoki antiCache URL
@@ -402,6 +410,8 @@ export class MibEngine {
             const refUrl = new URL(refreshMatch[1]!, `${this.baseUrl}/${baseUrl}`).href;
             const refRes = await this.request(refUrl, { headers: { 'wicket-ajax': 'true', 'wicket-ajax-baseurl': baseUrl, 'x-requested-with': 'XMLHttpRequest', Referer: `${this.baseUrl}/${baseUrl}` } });
             const refXml = await refRes.text();
+            const newCidMatch = refXml.match(/data-sc-captcha="([^"]+)"/i);
+            if (newCidMatch) currentCaptchaCid = newCidMatch[1];
             const newImg = refXml.match(/src="([^"]*antiCache=[^"]*)"/i) || refXml.match(/<img[^>]*src="([^"]+)"/i);
             if (newImg) currentCaptchaImg = new URL(newImg[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
           } catch { /* ignore */ }
@@ -563,10 +573,7 @@ export class MibEngine {
     let formActionUrl = new URL(rawAction, `${this.baseUrl}/${baseUrl}`).href;
 
     let currentCaptchaCid = (formHtml.match(/data-sc-captcha="([^"]+)"/i) || [])[1];
-    let secureClient: MibSecureClient | null = null;
-    if (currentCaptchaCid) {
-      secureClient = new MibSecureClient(this, `${this.baseUrl}/sc`);
-    }
+    const secureClient = currentCaptchaCid ? this.getSecureClient() : null;
 
     let currentCaptchaImg: string | null = null;
     const captchaMatch = formHtml.match(/<img[^>]*alt="Защитный код"[^>]*src="([^"]+)"/i)
@@ -610,6 +617,8 @@ export class MibEngine {
             const refUrl = new URL(refreshMatch[1]!, `${this.baseUrl}/${baseUrl}`).href;
             const refRes = await this.request(refUrl, { headers: { 'wicket-ajax': 'true', 'wicket-ajax-baseurl': baseUrl, 'x-requested-with': 'XMLHttpRequest', Referer: `${this.baseUrl}/${baseUrl}` } });
             const refXml = await refRes.text();
+            const newCidMatch = refXml.match(/data-sc-captcha="([^"]+)"/i);
+            if (newCidMatch) currentCaptchaCid = newCidMatch[1];
             const newImg = refXml.match(/src="([^"]*antiCache=[^"]*)"/i) || refXml.match(/<img[^>]*src="([^"]+)"/i);
             if (newImg) currentCaptchaImg = new URL(newImg[1]!.replace(/&amp;/g, '&'), `${this.baseUrl}/${baseUrl}`).href;
           } catch { /* ignore */ }
