@@ -405,7 +405,20 @@ export class MibEngine {
         this.log(`⚠️ MIB WAF Rate-Limit (${why}) · ${formatProxyForLog(this.proxyUrl)} damga olindi`);
         if (this.proxyUrl) proxyManager.reportRateLimit(this.proxyUrl, retryMs);
         this.rotateProxy();
-        throw new Error(`MIB WAF Rate-Limit (${why})`);
+        // Soft Rate-Limit yoki IP blok bo'lganda eski sessiya (JSESSIONID) ham MIB serverida banlangan bo'ladi.
+        // Yangi proxy IP ga o'tilganda toza MIB sessiyasi (yangi JSESSIONID va yangi debt search page) bilan boshlaymiz.
+        try {
+          this.cookies.clear();
+          this.jsessionid = '';
+          const fresh = await this.initSession();
+          debtPageHtml = await this.getDebtSearchPage(fresh.homeHtml);
+          currentHtml = debtPageHtml;
+          this.log(`↻ Yangi IP va toza Wicket sessiya bilan qayta urinilmoqda (attempt ${attempt}/${CAPTCHA_ATTEMPTS})...`);
+          continue;
+        } catch (err: any) {
+          this.log(`⚠️ Yangi IP va toza sessiya hosil qilishda xatolik: ${err.message}`);
+          throw new Error(`MIB WAF Rate-Limit (${why})`);
+        }
       }
 
       const redirectMatch = ajaxXml.match(/<redirect><!\[CDATA\[([^\]]+)\]\]><\/redirect>/i) || postRes.headers.get('ajax-location');
