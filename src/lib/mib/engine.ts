@@ -383,7 +383,8 @@ export class MibEngine {
       this.log(`[http] POST …/${shortPath} · ${pinfl} → ${postRes.status} (${ajaxXml.length}B, ${elapsedMs}ms${redir})`);
       const isWafStatus = postRes.status === 401 || postRes.status === 429 || postRes.status === 403;
       const isWafHtml = ajaxXml.includes('<!DOCTYPE') || ajaxXml.includes('<html') || ajaxXml.includes('Access Denied');
-      if (isWafStatus || isWafHtml) {
+      const isSoftRateLimit = /Жуда кўп текширув сўровлари|Juda ko.?p tekshiruv/i.test(ajaxXml);
+      if (isWafStatus || isWafHtml || isSoftRateLimit) {
         const ra = postRes.headers.get('retry-after');
         let retryMs: number | undefined;
         if (ra) {
@@ -394,7 +395,11 @@ export class MibEngine {
             if (Number.isFinite(dt) && dt > Date.now()) retryMs = dt - Date.now() + 5000;
           }
         }
-        const why = isWafStatus ? `HTTP ${postRes.status}${ra ? `, Retry-After: ${ra}` : ''}` : 'HTML block';
+        const why = isWafStatus
+          ? `HTTP ${postRes.status}${ra ? `, Retry-After: ${ra}` : ''}`
+          : isSoftRateLimit
+            ? 'Soft Rate-Limit (Жуда кўп сўров)'
+            : 'HTML block';
         this.log(`⚠️ MIB WAF Rate-Limit (${why}) · ${formatProxyForLog(this.proxyUrl)} damga olindi`);
         if (this.proxyUrl) proxyManager.reportRateLimit(this.proxyUrl, retryMs);
         this.rotateProxy();
@@ -573,7 +578,6 @@ export class MibEngine {
       });
       const location = postRes.headers.get('location');
       if (location || [301, 302, 303].includes(postRes.status)) {
-        this.log(`[captcha] 2-bosqich (Monitoring SMS) captcha javobini (${secureCode}) qabul qildi ✅`);
         const step16Url = new URL(location || '', formActionUrl).href;
         const step16Res = await this.request(step16Url);
         const step16Html = await step16Res.text();
@@ -594,6 +598,7 @@ export class MibEngine {
             .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
           throw new MibSmsNotRequested('other', why || txt.slice(0, 160));
         }
+        this.log(`[http] 2-bosqich (Monitoring SMS) qabul qilindi ✅ (${pinfl} · ${workNumber})`);
         if (feedback.length) this.log(`${pinfl} · ${workNumber} · mib.uz: «${feedback.join(' | ').slice(0, 160)}»`);
         const rawVerifyAction = verifyFormMatch ? verifyFormMatch[1]! : '';
         const verifyFormAction = new URL(rawVerifyAction, step16Url).href;
