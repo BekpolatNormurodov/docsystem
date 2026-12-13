@@ -421,9 +421,8 @@ export class MibEngine {
       });
       const ajaxXml = await postRes.text();
       const elapsedMs = Date.now() - t0;
-      const redir = ajaxXml.includes('<redirect>') ? ', redirect' : '';
       const proxyStr = formatProxyForLog(this.proxyUrl);
-      this.log(`[http] POST …/${shortPath} · ${pinfl} → ${postRes.status} (${ajaxXml.length}B, ${elapsedMs}ms${redir}) [IP: ${proxyStr}]`);
+      const httpHead = `[http] POST …/${shortPath} · ${pinfl} → ${postRes.status} (${ajaxXml.length}B, ${elapsedMs}ms) [${proxyStr}]`;
       const isWafStatus = postRes.status === 401 || postRes.status === 429 || postRes.status === 403;
       const isWafHtml = ajaxXml.includes('<!DOCTYPE') || ajaxXml.includes('<html') || ajaxXml.includes('Access Denied');
       const isSoftRateLimit = /Жуда кўп текширув сўровлари|Juda ko.?p tekshiruv/i.test(ajaxXml);
@@ -443,7 +442,7 @@ export class MibEngine {
           : isSoftRateLimit
             ? 'Soft Rate-Limit (Жуда кўп сўров)'
             : 'HTML block';
-        this.log(`⚠️ MIB WAF Rate-Limit (${why}) · ${formatProxyForLog(this.proxyUrl)} damga olindi`);
+        this.log(`${httpHead} ⚠️ WAF: ${why} · damga olindi`);
         if (this.proxyUrl) proxyManager.reportRateLimit(this.proxyUrl, retryMs);
         this.rotateProxy();
         // Soft Rate-Limit yoki IP blok bo'lganda eski sessiya (JSESSIONID) ham MIB serverida banlangan bo'ladi.
@@ -465,18 +464,18 @@ export class MibEngine {
       const redirectMatch = ajaxXml.match(/<redirect><!\[CDATA\[([^\]]+)\]\]><\/redirect>/i) || postRes.headers.get('ajax-location');
       const resultPath = (typeof redirectMatch === 'string' ? redirectMatch : redirectMatch?.[1]) || '';
       if (resultPath && !ajaxXml.includes('Access Denied')) {
-        this.log(`[captcha] 1-bosqich (Qarzdorlik qidiruv) captcha javobini (${secureCode}) qabul qildi ✅`);
+        this.log(`${httpHead} ✅ qabul qilindi (redirect)`);
         const cleanResultPath = new URL(resultPath, `${this.baseUrl}/${baseUrl}`).href;
         const resultRes = await this.request(cleanResultPath);
         const resultHtml = await resultRes.text();
         return this.parseStep10Results(resultHtml, cleanResultPath, pinfl);
       }
       if (/қарздорлик[\s\S]{0,40}аниқланмади|qarzdorlik[\s\S]{0,40}aniqlanmadi/i.test(ajaxXml)) {
-        this.log(`[captcha] 1-bosqich (Qarzdorlik qidiruv) captcha javobini (${secureCode}) qabul qildi ✅ (Qarzdorlik yo'q)`);
+        this.log(`${httpHead} ✅ qabul qilindi (qarzdorlik yoʻq)`);
         // MIBda qarzdorlik yo'q — toza (runner yozadi)
         return { success: true, pinfl, fio: '', totalDebt: '0', currentDebt: '0', cases: [], step10Url: '' };
       }
-      // Qabul qilinmagan javob: mib.uz aynan NIMA deb qaytarganini logga yozamiz (diagnostika).
+      // Qabul qilinmagan javob: bitta qatorda req + res + rad sababi.
       {
         const feedback = (ajaxXml.match(/class="[^"]*(?:feedback|alert|error|invalid|message)[^"]*"[^>]*>([\s\S]{0,400}?)<\/(?:li|span|div|p)>/i) || [])[1] || '';
         const plain = (feedback || ajaxXml)
@@ -487,7 +486,8 @@ export class MibEngine {
           .replace(/\s+/g, ' ')
           .trim();
         const isReloadOnly = /MibCaptcha\.load\(/.test(plain) && plain.length < 200;
-        this.log(`[http] rad (${postRes.status}, ${ajaxXml.length}B): ${isReloadOnly ? 'xabar yo\u02bbq \u2014 mib.uz captchani qayta yukladi' : (plain.slice(0, 200) || '(matn yo\u02bbq)')}`);
+        const why = isReloadOnly ? 'xabar yoʻq — mib.uz captchani qayta yukladi' : (plain.slice(0, 160) || '(matn yoʻq)');
+        this.log(`${httpHead} ✗ ${why}`);
       }
       // MIB bir xil Wicket sahifasini qayta ishlatganda out-of-sync bo'lib matnsiz rad (1131B) qaytarmasligi uchun,
       // har bir xato urinishdan keyin debt search sahifasi yangidan yuklanadi (toza component tree & yangi listener)
