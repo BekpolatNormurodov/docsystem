@@ -594,21 +594,22 @@ export class MibEngine {
       // Dastlab AJAX XML ichidagi yangi Wicket komponent HTML va data-sc-captcha CID larni olamiz.
       if (attempt < CAPTCHA_ATTEMPTS) {
         let refreshedFromXml = false;
+        const xmlBaseMatch = ajaxXml.match(/Wicket\.Ajax\.baseUrl="([^"]*)";/);
+        if (xmlBaseMatch && xmlBaseMatch[1]) lastBaseUrl = xmlBaseMatch[1]!;
+
         const newCidFromXml = (ajaxXml.match(/data-sc-captcha="([^"]+)"/i) || [])[1];
-        if (newCidFromXml) {
-          const compMatches = Array.from(ajaxXml.matchAll(/<component[^>]*><!\[CDATA\[([\s\S]*?)\]\]><\/component>/gi));
-          for (const m of compMatches) {
-            const innerCdata = m[1]!;
-            if (innerCdata.includes('data-sc-captcha') || innerCdata.includes('pinfl') || innerCdata.includes('form')) {
-              currentHtml = innerCdata;
-              refreshedFromXml = true;
-              this.log(`[captcha] Wicket AJAX XML'dan to'g'ridan-to'g'ri yangi CID (${newCidFromXml}) va forma yangilandi (attempt ${attempt}/${CAPTCHA_ATTEMPTS})`);
-              break;
-            }
+        const cdataList = Array.from(ajaxXml.matchAll(/<!\[CDATA\[([\s\S]*?)\]\]>/gi)).map(m => m[1]!);
+        for (const innerCdata of cdataList) {
+          if (innerCdata.includes('data-sc-captcha') || innerCdata.includes('pinfl') || innerCdata.includes('form') || innerCdata.includes('button')) {
+            currentHtml = innerCdata;
+            refreshedFromXml = true;
+            const cid = (innerCdata.match(/data-sc-captcha="([^"]+)"/i) || [])[1] || newCidFromXml;
+            this.log(`[captcha] Wicket AJAX XML'dan to'g'ridan-to'g'ri yangi CID (${cid}) va forma yangilandi (attempt ${attempt}/${CAPTCHA_ATTEMPTS})`);
+            break;
           }
-          if (!refreshedFromXml) {
-            currentHtml = currentHtml.replace(/data-sc-captcha="([^"]+)"/g, `data-sc-captcha="${newCidFromXml}"`);
-          }
+        }
+        if (!refreshedFromXml && newCidFromXml) {
+          currentHtml = currentHtml.replace(/data-sc-captcha="([^"]+)"/g, `data-sc-captcha="${newCidFromXml}"`);
         }
         if (!refreshedFromXml) {
           try {
