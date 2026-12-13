@@ -42,20 +42,26 @@ const SIM_TONE = [
 
 // Log qatorlari qisqa va belgili (src/lib/mib/run.ts): «✓» natija, «✗» xato, «→ SMS» so'rov, «⏸» kutish,
 // «▶»/«■» boshlanish/tugash, «↻» qayta navbat.
-export function kindOf(msg: string): Exclude<Kind, 'all'> | 'wait' | 'http' | 'info' {
-  if (msg.includes('✗') || /kelmadi|XATO|⚠️/.test(msg)) return 'err';
-  if (msg.includes('⏸') || msg.includes('↻') || msg.includes('🔄')) return 'wait';
-  if (msg.includes('✓') || msg.includes('≡') || msg.startsWith('▶') || msg.startsWith('■') || /MIBda qarzi yoʻq/.test(msg)) return 'ok';
+export function kindOf(msg: string): Exclude<Kind, 'all'> | 'wait' | 'http' | 'captcha' | 'info' {
+  if (msg.startsWith('[http]')) {
+    if (msg.includes('✅')) return 'ok';
+    if (/WAF|rate-limit|401|429|403|⚠️/i.test(msg)) return 'err';
+    return 'http';
+  }
+  if (msg.startsWith('[captcha]')) return 'captcha';
   if (msg.includes('→ SMS')) return 'sms';
-  if (msg.startsWith('[http]') || msg.startsWith('[req]') || msg.startsWith('[res]')) return 'http';
+  if (msg.includes('✓') || msg.includes('≡') || msg.startsWith('▶') || msg.startsWith('■') || /MIBda qarzi yoʻq/.test(msg)) return 'ok';
+  if (msg.includes('⏸') || msg.includes('↻') || msg.includes('🔄')) return 'wait';
+  if (msg.includes('✗') || /kelmadi|XATO|⚠️|FAILED/i.test(msg)) return 'err';
   return 'info';
 }
 const KIND_STYLE: Record<string, { dot: string; text: string }> = {
   err: { dot: 'bg-rose-400', text: 'text-rose-300' },
-  wait: { dot: 'bg-amber-400', text: 'text-amber-200' },
+  wait: { dot: 'bg-amber-400', text: 'text-amber-200/90' },
   ok: { dot: 'bg-emerald-400', text: 'text-emerald-300' },
-  sms: { dot: 'bg-sky-400', text: 'text-slate-200' },
-  http: { dot: 'bg-cyan-500/80', text: 'text-cyan-200/80' },
+  sms: { dot: 'bg-sky-400', text: 'text-sky-200' },
+  http: { dot: 'bg-cyan-400/80', text: 'text-cyan-200/85' },
+  captcha: { dot: 'bg-violet-400/80', text: 'text-violet-200/80' },
   info: { dot: 'bg-slate-500', text: 'text-slate-400' },
 };
 
