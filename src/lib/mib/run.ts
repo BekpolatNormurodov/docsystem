@@ -663,6 +663,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
 
   // Multi-Worker Parallel PINFL Pipeline: har bir parallel so'rov o'zining shaxsiy MibEngine va sticky proxy si bilan ishlaydi
   async function executePinflSearchParallel(client: { id: number; pinfl: string; attempts?: number | null; checkedAt?: Date | null }): Promise<boolean> {
+    await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'RUNNING' } }).catch(() => {});
     const localEngine = new MibEngine(cfg.baseUrl, { captcha, log, proxyUrl: proxyManager.getProxy() });
     try {
       const { homeHtml } = await localEngine.initSession();
@@ -722,8 +723,20 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       log(`${client.pinfl} ≡ ${search.cases.length} ijro · bizniki ${ours} (roʻyxat)`);
       return true;
     } catch (e: any) {
-      log(`${client.pinfl} ✗ ${e.message?.slice(0, 160)}`);
-      await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'PENDING', error: e.message?.slice(0, 180) } });
+      const msg = e?.message || String(e);
+      log(`${client.pinfl} ✗ ${msg.slice(0, 160)}`);
+      const currentAttempts = (client.attempts ?? 0) + 1;
+      const isTransient = /WAF|proxy|timeout|socket|network|ECONNRESET|ETIMEDOUT|401|429|403|502|503/i.test(msg);
+      const keepPending = isTransient && currentAttempts < 4;
+      await prisma.mibClient.update({
+        where: { id: client.id },
+        data: {
+          status: keepPending ? 'PENDING' : 'FAILED',
+          attempts: currentAttempts,
+          error: msg.slice(0, 180),
+          ...(keepPending ? {} : { checkedAt: new Date() }),
+        },
+      });
       return true;
     } finally {
       localEngine.close();
