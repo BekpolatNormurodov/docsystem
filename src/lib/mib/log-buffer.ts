@@ -13,7 +13,7 @@ const BUF: MibLogLine[] = [];
 let seq = 0;
 
 // Jurnal: har hisobotga bitta fayl, JSON qatorlar. Yozish navbat bilan (tartib buzilmasin), xato — jim.
-const JOURNAL_MAX = 6 * 1024 * 1024; // shundan oshsa oxirgi yarmi qoldiriladi
+const JOURNAL_MAX = 100 * 1024 * 1024; // 100 MB ga yetganda RAM yemay run.log.prev ga arxivlanadi
 const chain = new Map<number, Promise<void>>();
 const journalPath = (reportId: number) => path.join(mibReportDir(reportId), 'run.log');
 function journal(reportId: number, line: MibLogLine): void {
@@ -25,9 +25,7 @@ function journal(reportId: number, line: MibLogLine): void {
     if (line.id % 500 === 0) {
       const st = await fs.promises.stat(p).catch(() => null);
       if (st && st.size > JOURNAL_MAX) {
-        const buf = await fs.promises.readFile(p);
-        const cut = buf.indexOf(10, buf.length - JOURNAL_MAX / 2);
-        await fs.promises.writeFile(p, buf.subarray(cut + 1));
+        await fs.promises.rename(p, `${p}.prev`).catch(() => {});
       }
     }
   }).catch(() => {});
