@@ -1,9 +1,6 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { ProxyEndpoint, ProxyProvider, ProxyServiceStats } from './types';
 import { WebshareProxyProvider } from './webshare-provider';
-
-const STATE_PATH = path.join(process.cwd(), 'storage', 'proxy-state.json');
+import { prisma } from '../db';
 
 export function formatProxyForLog(url: string | null | undefined): string {
   if (!url) return '';
@@ -22,6 +19,7 @@ export class ProxyService {
     // Register default Webshare provider
     this.registerProvider(new WebshareProxyProvider());
     this.reloadAll();
+    void this.loadFromDb();
   }
 
   public registerProvider(provider: ProxyProvider): void {
@@ -43,51 +41,68 @@ export class ProxyService {
       }
     }
 
-    // Preserve statistics for endpoints that already exist (+ restore persisted cooldowns on boot)
-    const persisted = this.loadState();
     const existingMap = new Map<string, ProxyEndpoint>(this.endpoints.map(ep => [ep.url, ep]));
     const now = Date.now();
     this.endpoints = newEndpoints.map(ep => {
       if (existingMap.has(ep.url)) return existingMap.get(ep.url)!;
-      const saved = persisted[ep.url];
-      if (saved) {
-        if (saved.benchedUntil > now) ep.benchedUntil = saved.benchedUntil;
-        ep.failCount = saved.failCount || 0;
-        ep.rateLimitCount = saved.rateLimitCount || 0;
-        ep.successCount = saved.successCount || 0;
-      }
       return ep;
     });
 
     const benched = this.endpoints.filter(ep => ep.benchedUntil > now).length;
-    console.log(`[ProxyService] Active total proxies: ${this.endpoints.length} across ${this.providers.size} provider(s)${benched ? ` (${benched} damda tiklandi)` : ''}.`);
+    console.log(`[ProxyService] Active total proxies: ${this.endpoints.length} across ${this.providers.size} provider(s)${benched ? ` (${benched} damda)` : ''}.`);
   }
 
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
-  private loadState(): Record<string, { benchedUntil: number; failCount: number; rateLimitCount: number; successCount: number }> {
+  private dirtyUrls: Set<string> = new Set();
+
+  private async loadFromDb(): Promise<void> {
     try {
-      const raw = fs.readFileSync(STATE_PATH, 'utf8');
-      return JSON.parse(raw) || {};
-    } catch { return {}; }
+      const rows = await prisma.mibProxyState.findMany();
+      const now = Date.now();
+      const byUrl = new Map(rows.map(r => [r.url, r]));
+      let restored = 0;
+      for (const ep of this.endpoints) {
+        const saved = byUrl.get(ep.url);
+        if (!saved) continue;
+        const bu = saved.benchedUntil ? saved.benchedUntil.getTime() : 0;
+        if (bu > now && bu > ep.benchedUntil) {
+          ep.benchedUntil = bu;
+          restored++;
+        }
+        ep.failCount = Math.max(ep.failCount, saved.failCount);
+        ep.rateLimitCount = Math.max(ep.rateLimitCount, saved.rateLimitCount);
+        ep.successCount = Math.max(ep.successCount, saved.successCount);
+      }
+      if (restored > 0) {
+        console.log(`[ProxyService] DB'dan ${restored} ta damdagi proksi tiklandi.`);
+      }
+    } catch {
+      // DB hali tayyor bo'lmasligi mumkin (masalan build paytida) — e'tiborsiz qoldiramiz
+    }
   }
 
-  private scheduleSave(): void {
+  private scheduleSave(proxyUrl?: string): void {
+    if (proxyUrl) this.dirtyUrls.add(proxyUrl);
     if (this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
-      const now = Date.now();
-      const out: Record<string, { benchedUntil: number; failCount: number; rateLimitCount: number; successCount: number }> = {};
-      for (const ep of this.endpoints) {
-        if (ep.benchedUntil > now || ep.failCount > 0 || ep.rateLimitCount > 0) {
-          out[ep.url] = { benchedUntil: ep.benchedUntil, failCount: ep.failCount, rateLimitCount: ep.rateLimitCount, successCount: ep.successCount };
-        }
-      }
-      const tmp = `${STATE_PATH}.tmp.${process.pid}`;
-      void fs.promises.mkdir(path.dirname(STATE_PATH), { recursive: true })
-        .then(() => fs.promises.writeFile(tmp, JSON.stringify(out)))
-        .then(() => fs.promises.rename(tmp, STATE_PATH))
-        .catch(() => {});
-    }, 2000);
+      const urls = [...this.dirtyUrls];
+      this.dirtyUrls.clear();
+      if (urls.length === 0) return;
+      const byUrl = new Map(this.endpoints.map(ep => [ep.url, ep]));
+      void Promise.all(
+        urls.map(u => {
+          const ep = byUrl.get(u);
+          if (!ep) return Promise.resolve();
+          const benchedUntil = ep.benchedUntil > Date.now() ? new Date(ep.benchedUntil) : null;
+          return prisma.mibProxyState.upsert({
+            where: { url: ep.url },
+            create: { url: ep.url, benchedUntil, failCount: ep.failCount, rateLimitCount: ep.rateLimitCount, successCount: ep.successCount },
+            update: { benchedUntil, failCount: ep.failCount, rateLimitCount: ep.rateLimitCount, successCount: ep.successCount },
+          });
+        }),
+      ).catch(() => {});
+    }, 1500);
   }
 
   /**
@@ -155,7 +170,7 @@ export class ProxyService {
       ep.successCount++;
       if (ep.failCount > 0) {
         ep.failCount = Math.max(0, ep.failCount - 1);
-        this.scheduleSave();
+        this.scheduleSave(proxyUrl);
       }
       if (bytes) ep.bytesTransferred = (ep.bytesTransferred || 0) + bytes;
     }
@@ -169,7 +184,7 @@ export class ProxyService {
       const fallbackMins = ep.rateLimitCount === 1 ? 2 : ep.rateLimitCount === 2 ? 5 : 15;
       const dur = benchMs && benchMs > 0 ? Math.min(benchMs, 60 * 60 * 1000) : fallbackMins * 60 * 1000;
       ep.benchedUntil = Date.now() + dur;
-      this.scheduleSave();
+      this.scheduleSave(proxyUrl);
       const st = this.getStats();
       const label = dur < 120_000 ? `${Math.round(dur / 1000)}s` : `${Math.round(dur / 60000)}m`;
       console.warn(`[ProxyService] ${formatProxyForLog(proxyUrl)} RATE-LIMITED (#${ep.rateLimitCount}) → ${label} dam (sog'lom: ${st.healthy}/${st.total})`);
@@ -183,7 +198,7 @@ export class ProxyService {
       // Exponential backoff: 5m → 15m → 30m (max 30m)
       const mins = ep.failCount === 1 ? 5 : ep.failCount === 2 ? 15 : 30;
       ep.benchedUntil = Date.now() + mins * 60 * 1000;
-      this.scheduleSave();
+      this.scheduleSave(proxyUrl);
       const st = this.getStats();
       console.warn(`[ProxyService] ${formatProxyForLog(proxyUrl)} FAILED (#${ep.failCount}) → ${mins}m dam (sog'lom: ${st.healthy}/${st.total})`);
     }

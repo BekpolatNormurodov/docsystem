@@ -818,3 +818,13 @@ model RegionExecutor {
   phone        String?
   updatedAt    DateTime @updatedAt
 }
+
+// MIB proksi IP'larining blok/dam olish holati — konteyner restartida ham DB'da saqlanadi.
+model MibProxyState {
+  url            String    @id @db.VarChar(255)
+  benchedUntil   DateTime?
+  failCount      Int       @default(0)
+  rateLimitCount Int       @default(0)
+  successCount   Int       @default(0)
+  updatedAt      DateTime  @updatedAt
+}
