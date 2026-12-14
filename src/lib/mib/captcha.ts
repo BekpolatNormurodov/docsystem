@@ -35,9 +35,12 @@ function paethPredictor(a: number, b: number, c: number): number {
   return c;
 }
 
+const MIN_RUN_H = 5; // minimum vertical dark-pixel run to keep a column (noise lines are 2-4px)
+
 // maxSat: HSV saturation threshold — pixels with sat > maxSat are colorful noise, kept white.
 // Colorful noise lines (orange, teal, purple) have high saturation; dark text has low saturation.
-export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 175, scale = 3, maxSat = 1.0): Buffer {
+// applyVF: Vertical Filter — columns without a dark run >= MIN_RUN_H are blanked (removes horizontal noise lines).
+export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 175, scale = 3, maxSat = 1.0, applyVF = false): Buffer {
   if (!buf || buf.length < 54 || buf[0] !== 0x89 || buf[1] !== 0x50) return buf;
   try {
     const width = buf.readUInt32BE(16);
@@ -82,6 +85,32 @@ export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 175, scale = 
       }
     }
 
+    // Vertical Filter: blank columns that have no dark run >= MIN_RUN_H
+    const vfBlankCol = new Uint8Array(width); // 1 = blank this column
+    if (applyVF) {
+      for (let x = 0; x < width; x++) {
+        let maxRun = 0;
+        let run = 0;
+        for (let y = 0; y < height; y++) {
+          const idx = (y * width + x) * bpp;
+          const r = rawPixels[idx]!;
+          const g = rawPixels[idx + 1]!;
+          const b = rawPixels[idx + 2]!;
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          const maxC = Math.max(r, g, b);
+          const minC = Math.min(r, g, b);
+          const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+          if (lum < threshold && sat <= maxSat) {
+            run++;
+            if (run > maxRun) maxRun = run;
+          } else {
+            run = 0;
+          }
+        }
+        if (maxRun < MIN_RUN_H) vfBlankCol[x] = 1;
+      }
+    }
+
     const outW = width * scale;
     const outH = height * scale;
     const rowSize = Math.floor((outW * 3 + 3) / 4) * 4;
@@ -113,7 +142,7 @@ export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 175, scale = 
         const minC = Math.min(r, g, b);
         const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
 
-        const v = (lum < threshold && sat <= maxSat) ? 0 : 255;
+        const v = (applyVF && vfBlankCol[x]) ? 255 : ((lum < threshold && sat <= maxSat) ? 0 : 255);
 
         for (let sy = 0; sy < scale; sy++) {
           const outY = y * scale + sy;
@@ -370,8 +399,8 @@ export class CaptchaSolver {
 
           // Fallback: saturation-filtered BMP for 100px images
           if (calculated === null) {
-            for (const [thresh, maxSat] of [[175, 0.40], [165, 0.45], [185, 0.35], [175, 1.0], [155, 0.50]] as const) {
-              const bmpBuf = preprocessMibCaptchaToBmp(imageBuffer, thresh, 3, maxSat);
+            for (const [thresh, maxSat, useVF] of [[175, 0.40, false], [165, 0.45, false], [185, 0.35, false], [175, 0.40, true], [175, 1.0, false], [155, 0.50, false], [175, 1.0, true]] as const) {
+              const bmpBuf = preprocessMibCaptchaToBmp(imageBuffer, thresh, 3, maxSat, useVF);
               if (bmpBuf && bmpBuf !== imageBuffer) {
                 for (const [leftX, widthW] of [[0, 330 * 3], [15, 310 * 3]] as const) {
                   for (const [topH, botY] of [[46 * 3, 38 * 3], [48 * 3, 40 * 3]] as const) {
@@ -418,8 +447,8 @@ export class CaptchaSolver {
 
       // 3-bosqich: Saturation-filtered BMP (colorful noise linelarni olib tashlaydi)
       if (calculated === null) {
-        for (const [thresh, maxSat] of [[175, 0.40], [165, 0.45], [185, 0.35], [175, 0.55], [155, 0.50], [175, 1.0], [185, 1.0]] as const) {
-          const bmpBuf = preprocessMibCaptchaToBmp(imageBuffer, thresh, 3, maxSat);
+        for (const [thresh, maxSat, useVF] of [[175, 0.40, false], [165, 0.45, false], [185, 0.35, false], [175, 0.55, false], [155, 0.50, false], [175, 1.0, false], [175, 0.40, true], [175, 1.0, true], [185, 1.0, false]] as const) {
+          const bmpBuf = preprocessMibCaptchaToBmp(imageBuffer, thresh, 3, maxSat, useVF);
           if (bmpBuf && bmpBuf !== imageBuffer) {
             for (const psm of ['7', '8', '13', '6']) {
               await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
