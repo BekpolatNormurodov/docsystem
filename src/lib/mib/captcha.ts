@@ -2,6 +2,7 @@ import { createWorker, Worker } from 'tesseract.js';
 import path from 'path';
 import os from 'os';
 import zlib from 'zlib';
+import { OnnxCaptchaSolver } from './captcha_onnx';
 
 const LANG_PATH = path.join(process.cwd(), 'data');
 
@@ -161,6 +162,8 @@ export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 175, scale = 
     return buf;
   }
 }
+
+const onnxSolver = new OnnxCaptchaSolver();
 
 export class CaptchaSolver {
   private worker: Worker | null = null;
@@ -355,6 +358,14 @@ export class CaptchaSolver {
     return null;
   }
 
+  async terminate(): Promise<void> {
+    if (this.worker) {
+      await this.worker.terminate().catch(() => {});
+      this.worker = null;
+      this.ready = false;
+    }
+  }
+
   async solve(imageBuffer: Buffer): Promise<string | null> {
     if (!this.ready) await this.init();
     if (!this.worker || !imageBuffer || imageBuffer.length === 0) return null;
@@ -464,6 +475,17 @@ export class CaptchaSolver {
     } catch {
       calculated = null;
     }
+
+    // 4-bosqich: ONNX CRNN fallback — tesseract null qaytarganda
+    if (calculated === null) {
+      try {
+        const onnxResult = await onnxSolver.solve(imageBuffer);
+        if (onnxResult !== null) {
+          calculated = String(onnxResult);
+        }
+      } catch { /* ignore */ }
+    }
+
     return calculated;
   }
 }
