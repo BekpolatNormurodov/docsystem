@@ -23,18 +23,6 @@ function saveMibCaptchaAudit(imgBuffer: Buffer, label: string) {
 
     const fileName = `cap_${Date.now()}_${label.replace(/[^a-zA-Z0-9_-]/g, '')}.png`;
     fs.writeFileSync(path.join(dir, fileName), imgBuffer);
-
-    // Xotirada / diskda joy to'lib ketmasligi uchun eng so'nggi 200 ta rasm saqlanadi
-    const files = fs.readdirSync(dir)
-      .filter((f) => f.startsWith('cap_') && f.endsWith('.png'))
-      .map((f) => ({ name: f, time: fs.statSync(path.join(dir, f)).mtimeMs }))
-      .sort((a, b) => b.time - a.time);
-
-    if (files.length > 200) {
-      for (const oldFile of files.slice(200)) {
-        try { fs.unlinkSync(path.join(dir, oldFile.name)); } catch { /* ignore */ }
-      }
-    }
   } catch {
     /* ignore audit write errors */
   }
