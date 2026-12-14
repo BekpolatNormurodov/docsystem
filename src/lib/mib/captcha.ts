@@ -131,7 +131,7 @@ function matchOpOnly(sig: number[], templates: Templates): { word: string; score
 
 interface SegResult { tokens: string[]; scores: number[]; score: number; K: number }
 
-function bestSeg(data: Buffer, W: number, H: number, templates: Templates, requireOp: boolean): SegResult | null {
+function bestSeg(data: Buffer, W: number, H: number, templates: Templates, requireOp: boolean, opAtEnd = false): SegResult | null {
   let best: SegResult | null = null;
   for (const K of K_VALUES) {
     const segs = findSegs(data, W, H, K);
@@ -163,6 +163,15 @@ function bestSeg(data: Buffer, W: number, H: number, templates: Templates, requi
     if (requireOp) {
       const opIdx = tokens.findIndex((t) => t === '+' || t === '-');
       if (opIdx <= 0) continue;
+      if (!opAtEnd) {
+        // Full "n1 op n2" expression (1-line only — line0 of a 2-line captcha passes
+        // opAtEnd=true and is exempt): parseNumber only ever resolves 1 or 2 tokens, so
+        // 3+ tokens on either side means this K over- or under-fragmented a number —
+        // keep searching for a cleaner split instead of accepting an unparseable one.
+        const afterCount = tokens.length - opIdx - 1;
+        const beforeCount = opIdx;
+        if (afterCount < 1 || afterCount > 2 || beforeCount < 1 || beforeCount > 2) continue;
+      }
     }
     const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
     if (!best || avg > best.score || (avg >= best.score - 1e-6 && tokens.length > best.tokens.length))
@@ -254,7 +263,7 @@ export class CaptchaSolver {
     const { data } = await readPngFlat(pngBuf);
 
     if (origH < 76) {
-      const r = bestSeg(data, W4, H, templates, true);
+      const r = bestSeg(data, W4, H, templates, true, false);
       if (!r) return null;
       return evalTokens(r.tokens);
     }
@@ -277,7 +286,7 @@ export class CaptchaSolver {
     const { data: d0, W: W0, H: H0 } = await readPngFlat(line0Png);
     const { data: d1, W: W1, H: H1 } = await readPngFlat(line1Png);
 
-    const r0 = bestSeg(d0, W0, H0, templates, true);
+    const r0 = bestSeg(d0, W0, H0, templates, true, true);
     const r1 = bestSeg(d1, W1, H1, templates, false);
     if (!r0 || !r1) return null;
     return evalTwoLines(r0.tokens, r1.tokens);
