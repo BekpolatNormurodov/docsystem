@@ -178,32 +178,26 @@ export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 175, scale = 
 
 const onnxSolver = new OnnxCaptchaSolver();
 
-// Finds the horizontal split line between two rows in a captcha image.
-// Returns the y-coordinate with the fewest dark pixels in the range [30, 70].
-// If no clear gap is found, returns null (caller should use hardcoded fallbacks).
-export function findRowSplit(buf: Buffer, threshold = 175): number | null {
+// Decoded dark-pixel count per row — shared by findRowSplit.
+function rowDarkCounts(buf: Buffer, threshold: number): { counts: number[]; width: number } | null {
   if (!buf || buf.length < 54 || buf[0] !== 0x89 || buf[1] !== 0x50) return null;
+  const width = buf.readUInt32BE(16);
+  const height = buf.readUInt32BE(20);
+  const colorType = buf[25];
+  const bpp = colorType === 6 ? 4 : (colorType === 2 ? 3 : 1);
+  let pos = 8;
+  const idatChunks: Buffer[] = [];
+  while (pos < buf.length) {
+    const len = buf.readUInt32BE(pos);
+    const type = buf.toString('ascii', pos + 4, pos + 8);
+    if (type === 'IDAT') idatChunks.push(buf.subarray(pos + 8, pos + 8 + len));
+    pos += 12 + len;
+  }
   try {
-    const width = buf.readUInt32BE(16);
-    const height = buf.readUInt32BE(20);
-    if (height < 70) return null;
-    const bpp = pngBpp(buf);
-    if (bpp === null) return null;
-
-    let pos = 8;
-    const idatChunks: Buffer[] = [];
-    while (pos < buf.length) {
-      const len = buf.readUInt32BE(pos);
-      const type = buf.toString('ascii', pos + 4, pos + 8);
-      if (type === 'IDAT') idatChunks.push(buf.subarray(pos + 8, pos + 8 + len));
-      pos += 12 + len;
-    }
     const decompressed = zlib.inflateSync(Buffer.concat(idatChunks));
-
     const stride = width * bpp;
     const rowLen = 1 + stride;
     const rawPixels = Buffer.alloc(height * stride);
-
     for (let y = 0; y < height; y++) {
       const filter = decompressed[y * rowLen];
       const rowIn = y * rowLen + 1;
@@ -222,46 +216,72 @@ export function findRowSplit(buf: Buffer, threshold = 175): number | null {
         rawPixels[rowOut + x] = val;
       }
     }
-
-    // Count dark pixels per row in [30, 70] range
-    let minDark = Infinity;
-    let splitY: number | null = null;
-    for (let y = 30; y <= 70 && y < height; y++) {
-      let darkCount = 0;
+    const counts: number[] = [];
+    for (let y = 0; y < height; y++) {
+      let dark = 0;
       for (let x = 0; x < width; x++) {
         const idx = (y * width + x) * bpp;
         const r = rawPixels[idx]!;
-        const g = (bpp >= 3 ? rawPixels[idx + 1]! : r);
-        const b = (bpp >= 3 ? rawPixels[idx + 2]! : r);
-        if (0.299 * r + 0.587 * g + 0.114 * b < threshold) darkCount++;
+        const g = rawPixels[idx + 1] ?? r;
+        const b = rawPixels[idx + 2] ?? r;
+        if (0.299 * r + 0.587 * g + 0.114 * b < threshold) dark++;
       }
-      if (darkCount < minDark) {
-        minDark = darkCount;
-        splitY = y;
-      }
+      counts.push(dark);
     }
+    return { counts, width };
+  } catch { return null; }
+}
 
-    if (splitY === null) return null;
+// Finds the gap between two text rows in a 100px captcha.
+// Returns { topH, botY } — actual gap boundaries (not ±2 guesses).
+// Returns null if no clear gap; caller should use hardcoded fallbacks.
+export function findRowSplit(buf: Buffer, threshold = 175): { topH: number; botY: number } | null {
+  if (!buf || buf.length < 54) return null;
+  try {
+    const height = buf.readUInt32BE(20);
+    if (height < 70) return null;
+    const decoded = rowDarkCounts(buf, threshold);
+    if (!decoded) return null;
+    const { counts } = decoded;
 
-    // Only trust the split if the gap is significantly cleaner than its neighbors
-    const n1y = Math.max(30, splitY - 3);
-    const n2y = Math.min(70, splitY + 3);
-    let n1Dark = 0, n2Dark = 0;
-    for (let x = 0; x < width; x++) {
-      const idx1 = (n1y * width + x) * bpp;
-      const r1 = rawPixels[idx1]!; const g1 = (bpp >= 3 ? rawPixels[idx1 + 1]! : r1); const b1 = (bpp >= 3 ? rawPixels[idx1 + 2]! : r1);
-      if (0.299 * r1 + 0.587 * g1 + 0.114 * b1 < threshold) n1Dark++;
-      const idx2 = (n2y * width + x) * bpp;
-      const r2 = rawPixels[idx2]!; const g2 = (bpp >= 3 ? rawPixels[idx2 + 1]! : r2); const b2 = (bpp >= 3 ? rawPixels[idx2 + 2]! : r2);
-      if (0.299 * r2 + 0.587 * g2 + 0.114 * b2 < threshold) n2Dark++;
+    // 3-row rolling average to suppress single-row noise
+    const smoothed = counts.map((_, y) => {
+      const a = counts[y - 1] ?? counts[y]!;
+      const b = counts[y]!;
+      const c = counts[y + 1] ?? counts[y]!;
+      return (a + b + c) / 3;
+    });
+
+    // Reference: average darkness of text zones (rows 5–25 and 75–95)
+    const topZone = smoothed.slice(5, Math.min(25, height));
+    const botZone = smoothed.slice(Math.min(75, height - 1), Math.min(95, height));
+    const textAvg = [...topZone, ...botZone].reduce((s, v) => s + v, 0) /
+                    (topZone.length + botZone.length || 1);
+
+    // Gap threshold: a row is "gap" if it has fewer than 35% of text-zone darkness
+    const gapThreshold = Math.max(textAvg * 0.35, 2);
+
+    // Find global minimum in [28..72] on smoothed profile
+    let minVal = Infinity, minY = -1;
+    for (let y = 28; y <= 72 && y < height; y++) {
+      if (smoothed[y]! < minVal) { minVal = smoothed[y]!; minY = y; }
     }
-    const avgNeighbor = (n1Dark + n2Dark) / 2;
-    // Require split row to have meaningfully fewer dark pixels (absolute < 3, or ≥20% less than neighbors)
-    if (minDark < 3 || (avgNeighbor > 0 && minDark < avgNeighbor * 0.8)) return splitY;
-    return null;
-  } catch {
-    return null;
-  }
+    if (minY < 0 || minVal >= gapThreshold) return null;
+
+    // Expand outward from minY to find the full gap extent
+    let gapStart = minY, gapEnd = minY;
+    while (gapStart > 28 && smoothed[gapStart - 1]! < gapThreshold) gapStart--;
+    while (gapEnd < Math.min(72, height - 1) && smoothed[gapEnd + 1]! < gapThreshold) gapEnd++;
+
+    // Require that text zones above and below are meaningfully darker
+    const aboveDark = smoothed.slice(Math.max(5, gapStart - 15), gapStart).reduce((s, v) => s + v, 0) /
+                      Math.max(1, Math.min(15, gapStart - 5));
+    const belowDark = smoothed.slice(gapEnd + 1, Math.min(height, gapEnd + 16)).reduce((s, v) => s + v, 0) /
+                      Math.max(1, Math.min(15, height - gapEnd - 1));
+    if (aboveDark < gapThreshold * 2 || belowDark < gapThreshold * 2) return null;
+
+    return { topH: gapStart, botY: gapEnd + 1 };
+  } catch { return null; }
 }
 
 export class CaptchaSolver {
@@ -494,14 +514,15 @@ export class CaptchaSolver {
       // 1-bosqich: 2-qatorli (100px) captchalarni top/bottom bo'lib o'qish
       if (is100px) {
         try {
-          // Build split candidates: dynamic first, then hardcoded fallbacks
+          // Build split candidates: dynamic first (precise gap boundaries), then hardcoded fallbacks
           const dynSplit = findRowSplit(imageBuffer);
           const splitCandidates: [number, number][] = dynSplit !== null
-            ? ([-3, -2, -1, 0, 1, 2, 3].map(d => {
-                const s = dynSplit + d;
-                return [s, s + 2] as [number, number];
-              }).filter(([s]) => s >= 30 && s <= 70))
-            : [[40, 42], [44, 46], [38, 40], [42, 44]];
+            ? [
+                [dynSplit.topH, dynSplit.botY],
+                [dynSplit.topH - 1, dynSplit.botY],
+                [dynSplit.topH + 1, dynSplit.botY + 1],
+              ].filter(([t, b]) => t >= 28 && b <= 75 && t < b) as [number, number][]
+            : [];
           // Always append hardcoded fallbacks in case dynamic splits miss
           const allSplits: [number, number][] = [...splitCandidates, [40, 42], [44, 46], [38, 40], [42, 44]];
           // Deduplicate by topH
@@ -537,8 +558,8 @@ export class CaptchaSolver {
               const bmpBuf = preprocessMibCaptchaToBmp(imageBuffer, thresh, 3, maxSat, useVF);
               if (bmpBuf && bmpBuf !== imageBuffer) {
                 const bmpSplitCandidates: [number, number][] = dynSplit !== null
-                  ? [[dynSplit * 3, (dynSplit + 2) * 3], [(dynSplit - 2) * 3, dynSplit * 3]]
-                  : [[46 * 3, 38 * 3], [48 * 3, 40 * 3]];
+                  ? [[dynSplit.topH * 3, dynSplit.botY * 3], [(dynSplit.topH - 1) * 3, dynSplit.botY * 3]]
+                  : [[40 * 3, 42 * 3], [44 * 3, 46 * 3]];
                 const allBmpSplits: [number, number][] = [...bmpSplitCandidates, [46 * 3, 38 * 3], [48 * 3, 40 * 3]];
                 const seenBmpTop = new Set<number>();
                 const dedupBmpSplits = allBmpSplits.filter(([t]) => { if (seenBmpTop.has(t)) return false; seenBmpTop.add(t); return true; });
