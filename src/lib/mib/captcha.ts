@@ -165,6 +165,92 @@ export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 175, scale = 
 
 const onnxSolver = new OnnxCaptchaSolver();
 
+// Finds the horizontal split line between two rows in a captcha image.
+// Returns the y-coordinate with the fewest dark pixels in the range [30, 70].
+// If no clear gap is found, returns null (caller should use hardcoded fallbacks).
+export function findRowSplit(buf: Buffer, threshold = 175): number | null {
+  if (!buf || buf.length < 54 || buf[0] !== 0x89 || buf[1] !== 0x50) return null;
+  try {
+    const width = buf.readUInt32BE(16);
+    const height = buf.readUInt32BE(20);
+    if (height < 70) return null;
+    const colorType = buf[25];
+    const bpp = colorType === 6 ? 4 : (colorType === 2 ? 3 : 1);
+
+    let pos = 8;
+    const idatChunks: Buffer[] = [];
+    while (pos < buf.length) {
+      const len = buf.readUInt32BE(pos);
+      const type = buf.toString('ascii', pos + 4, pos + 8);
+      if (type === 'IDAT') idatChunks.push(buf.subarray(pos + 8, pos + 8 + len));
+      pos += 12 + len;
+    }
+    const decompressed = zlib.inflateSync(Buffer.concat(idatChunks));
+
+    const stride = width * bpp;
+    const rowLen = 1 + stride;
+    const rawPixels = Buffer.alloc(height * stride);
+
+    for (let y = 0; y < height; y++) {
+      const filter = decompressed[y * rowLen];
+      const rowIn = y * rowLen + 1;
+      const rowOut = y * stride;
+      const prevOut = (y - 1) * stride;
+      for (let x = 0; x < stride; x++) {
+        const curr = decompressed[rowIn + x];
+        const left = x >= bpp ? rawPixels[rowOut + x - bpp] : 0;
+        const up = y > 0 ? rawPixels[prevOut + x] : 0;
+        const upLeft = (y > 0 && x >= bpp) ? rawPixels[prevOut + x - bpp] : 0;
+        let val = curr;
+        if (filter === 1) val = (curr + left) & 0xff;
+        else if (filter === 2) val = (curr + up) & 0xff;
+        else if (filter === 3) val = (curr + Math.floor((left + up) / 2)) & 0xff;
+        else if (filter === 4) val = (curr + paethPredictor(left, up, upLeft)) & 0xff;
+        rawPixels[rowOut + x] = val;
+      }
+    }
+
+    // Count dark pixels per row in [30, 70] range
+    let minDark = Infinity;
+    let splitY: number | null = null;
+    for (let y = 30; y <= 70 && y < height; y++) {
+      let darkCount = 0;
+      for (let x = 0; x < width; x++) {
+        const idx = (y * width + x) * bpp;
+        const r = rawPixels[idx]!;
+        const g = rawPixels[idx + 1] ?? r;
+        const b = rawPixels[idx + 2] ?? r;
+        if (0.299 * r + 0.587 * g + 0.114 * b < threshold) darkCount++;
+      }
+      if (darkCount < minDark) {
+        minDark = darkCount;
+        splitY = y;
+      }
+    }
+
+    if (splitY === null) return null;
+
+    // Only trust the split if the gap is significantly cleaner than its neighbors
+    const n1y = Math.max(30, splitY - 3);
+    const n2y = Math.min(70, splitY + 3);
+    let n1Dark = 0, n2Dark = 0;
+    for (let x = 0; x < width; x++) {
+      const idx1 = (n1y * width + x) * bpp;
+      const r1 = rawPixels[idx1]!; const g1 = rawPixels[idx1 + 1] ?? r1; const b1 = rawPixels[idx1 + 2] ?? r1;
+      if (0.299 * r1 + 0.587 * g1 + 0.114 * b1 < threshold) n1Dark++;
+      const idx2 = (n2y * width + x) * bpp;
+      const r2 = rawPixels[idx2]!; const g2 = rawPixels[idx2 + 1] ?? r2; const b2 = rawPixels[idx2 + 2] ?? r2;
+      if (0.299 * r2 + 0.587 * g2 + 0.114 * b2 < threshold) n2Dark++;
+    }
+    const avgNeighbor = (n1Dark + n2Dark) / 2;
+    // Require split row to have meaningfully fewer dark pixels (absolute < 3, or ≥20% less than neighbors)
+    if (minDark < 3 || (avgNeighbor > 0 && minDark < avgNeighbor * 0.8)) return splitY;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export class CaptchaSolver {
   private worker: Worker | null = null;
   private ready = false;
@@ -385,8 +471,22 @@ export class CaptchaSolver {
       // 1-bosqich: 2-qatorli (100px) captchalarni top/bottom bo'lib o'qish
       if (is100px) {
         try {
+          // Build split candidates: dynamic first, then hardcoded fallbacks
+          const dynSplit = findRowSplit(imageBuffer);
+          const splitCandidates: [number, number][] = dynSplit !== null
+            ? ([-3, -2, -1, 0, 1, 2, 3].map(d => {
+                const s = dynSplit + d;
+                return [s, s + 2] as [number, number];
+              }).filter(([s]) => s >= 30 && s <= 70))
+            : [[40, 42], [44, 46], [38, 40], [42, 44]];
+          // Always append hardcoded fallbacks in case dynamic splits miss
+          const allSplits: [number, number][] = [...splitCandidates, [40, 42], [44, 46], [38, 40], [42, 44]];
+          // Deduplicate by topH
+          const seenTop = new Set<number>();
+          const dedupSplits = allSplits.filter(([t]) => { if (seenTop.has(t)) return false; seenTop.add(t); return true; });
+
           for (const [leftX, widthW] of [[0, 330], [5, 320], [10, 310]] as const) {
-            for (const [topH, botY] of [[40, 42], [44, 46], [38, 40], [42, 44]] as const) {
+            for (const [topH, botY] of dedupSplits) {
               for (const psm of ['6', '8', '13', '7', '11']) {
                 await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
                 const rT = await this.worker.recognize(imageBuffer, { rectangle: { left: leftX, top: 0, width: widthW, height: topH } });
@@ -413,8 +513,14 @@ export class CaptchaSolver {
             for (const [thresh, maxSat, useVF] of [[175, 0.40, false], [165, 0.45, false], [185, 0.35, false], [175, 0.40, true], [175, 1.0, false], [155, 0.50, false], [175, 1.0, true]] as const) {
               const bmpBuf = preprocessMibCaptchaToBmp(imageBuffer, thresh, 3, maxSat, useVF);
               if (bmpBuf && bmpBuf !== imageBuffer) {
+                const bmpSplitCandidates: [number, number][] = dynSplit !== null
+                  ? [[dynSplit * 3, (dynSplit + 2) * 3], [(dynSplit - 2) * 3, dynSplit * 3]]
+                  : [[46 * 3, 38 * 3], [48 * 3, 40 * 3]];
+                const allBmpSplits: [number, number][] = [...bmpSplitCandidates, [46 * 3, 38 * 3], [48 * 3, 40 * 3]];
+                const seenBmpTop = new Set<number>();
+                const dedupBmpSplits = allBmpSplits.filter(([t]) => { if (seenBmpTop.has(t)) return false; seenBmpTop.add(t); return true; });
                 for (const [leftX, widthW] of [[0, 330 * 3], [15, 310 * 3]] as const) {
-                  for (const [topH, botY] of [[46 * 3, 38 * 3], [48 * 3, 40 * 3]] as const) {
+                  for (const [topH, botY] of dedupBmpSplits) {
                     for (const psm of ['6', '8', '13', '7']) {
                       await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
                       const rT = await this.worker.recognize(bmpBuf, { rectangle: { left: leftX, top: 0, width: widthW, height: topH } });
