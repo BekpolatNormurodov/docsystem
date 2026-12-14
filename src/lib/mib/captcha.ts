@@ -155,6 +155,15 @@ function bestSeg(data: Buffer, W: number, H: number, templates: Templates, requi
     }
     if (requireOp && !tokens.some((t) => t === '+' || t === '-')) continue;
     if (!requireOp && (segs.length > 3 || tokens.some((t) => t === '+' || t === '-'))) continue;
+    // Structural sanity: an op with nothing before it (opIdx 0) means the first number was
+    // swallowed by this K's split — keep searching rather than accept a candidate evalTokens
+    // can never resolve. (No "nothing after op" check: bestSeg is also used for line0 of a
+    // 2-line captcha, where the op is deliberately the LAST token — the second number lives
+    // on line1 and is evaluated separately by evalTwoLines.)
+    if (requireOp) {
+      const opIdx = tokens.findIndex((t) => t === '+' || t === '-');
+      if (opIdx <= 0) continue;
+    }
     const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
     if (!best || avg > best.score || (avg >= best.score - 1e-6 && tokens.length > best.tokens.length))
       best = { tokens, scores, score: avg, K };
