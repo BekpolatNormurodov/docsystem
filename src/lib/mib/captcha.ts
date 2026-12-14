@@ -151,10 +151,10 @@ export class CaptchaSolver {
     token = token.trim();
     const tLower = token.toLowerCase();
 
-    // MIB captchalarida 0-9 sonlari har doim o'zbekcha so'z bilan yoziladi ("бир".."тўққиз"). Single digit (1..9) shovqin raqamlar inkor qilinadi (faqat 10-39 o'nlik raqamlari qabul qilinadi)
-    if (/^\d{1,2}$/.test(token)) {
-      const v = parseInt(token, 10);
-      if (v >= 10 && v <= 39) return v;
+    // MIB captchalarida sonlar har doim o'zbekcha so'z bilan yoziladi ("бир".."тўққиз", "ўн".."ўттиз").
+    // Arab raqamlari (1..9, 10..39) esa fonga ataylab chalg'itish uchun sepilgan shovqinlar (noise)!
+    // Shuning uchun sof raqamlarni (masalan "27", "90", "8") BUTUNLAY inkor qilamiz!
+    if (/^\d+$/.test(token)) {
       return null;
     }
     if (/^(?:699|699a|69a|69)$/i.test(tLower)) return 5;
@@ -184,7 +184,7 @@ export class CaptchaSolver {
         if (/(?:қирқ|к[инu]рқ|кырк|qirq|kirk)/i.test(token)) return 40 + one.val;
         if (/(?:ў[ттл]{1,2}[инuй]?з|отт[инuй]?з|утт[инuй]?з|утка|уту|ottiz)/i.test(token)) return 30 + one.val;
         if (/(?:йигирма|йигир|иеирма|иигирма|yigirma|дигиома|шиғиома|йирир|ййрарма|йигарма|йигирм|игирма|йигрма)/i.test(token) && !/(?:тўрт|турт|торт|тут|турк)/i.test(token)) return 20 + one.val;
-        if (/(?:ўн|он|ун|унге|ўнге|уни|ўни|энг|ўзан|ри|on|yn|yн)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|торт|тут|турк|беш|олти|онги|онти|етти|саккиз|тўққиз)/i.test(token)) return 10 + one.val;
+        if (/(?:ўн|он|ун|унге|ўнге|уни|ўни|on|yn|yн)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|торт|тут|турк|беш|олти|онги|онти|етти|саккиз|тўққиз)/i.test(token)) return 10 + one.val;
         return one.val;
       }
     }
@@ -197,24 +197,30 @@ export class CaptchaSolver {
     if (/(?:қирқ|к[инu]рқ|кырк|qirq|kirk)/i.test(token)) return 40;
     if (/(?:ўттиз|оттиз|уттиз|ottiz)/i.test(token)) return 30;
     if (/(?:йигирма|йигир|иеирма|иигирма|yigirma|дигиома|шиғиома|йирир|ййрарма|йигарма|йигирм|игирма|йигрма)/i.test(token) && !/(?:тўрт|турт|торт|тут|турк)/i.test(token)) return 20;
-    if (/(?:ўн|он|ун|уни|ўни|энг|ўзан|ри|on|yn|yн)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|торт|тут|турк|беш|олти|онги|онти|етти|саккиз|тўққиз)/i.test(token)) return 10;
+    if (/(?:ўн|он|ун|уни|ўни|on|yn|yн)/i.test(token) && !/(?:бир|икки|уч|тўрт|турт|торт|тут|турк|беш|олти|онги|онти|етти|саккиз|тўққиз)/i.test(token)) return 10;
     return null;
   }
 
   evaluateExpression(text: string, is100px = false): string | null {
     if (!text) return null;
 
-    // MIB captchasida '=' belgisi ayirish ('-') amali o'rnida keladi: "Ўттиз = тўққиз" -> 30 - 9 = 21
-    let cleanText = text.replace(/=/g, ' - ').trim();
+    // 1. Oxirgi tenglikni (=) olib tashlaymiz
+    let cleanText = text.trim().replace(/=+\s*$/, '').trim();
 
-    // Compound word splitter: "ўнтўрт" -> "ўн тўрт", "ўнбеш" -> "ўн беш"
+    // 2. O'rtadagi '=' belgisi minus ('-') amali o'rnida keladi: "Ўттиз = тўққиз" -> 30 - 9 = 21
+    cleanText = cleanText.replace(/=/g, ' - ').trim();
+
+    // 3. Faqat so'zlar orasida BO'SHLIQSIZ yopishib qolgan tireni (masalan "йигирма-уч") bo'shliq qilamiz.
+    // DIQQAT: Orasi bo'shliqli "йигирма - уч" esa AYIRISH ('-') amali, uni yo'qotmaslik shart!
+    cleanText = cleanText.replace(/([а-яa-z0-9])[-—–]([а-яa-z0-9])/gi, '$1 $2');
+
+    // 4. Compound word splitter: "ўнтўрт" -> "ўн тўрт", "ўнбеш" -> "ўн беш"
     cleanText = cleanText.replace(/(?:ўн|ун|он|ўз|ўзбек|ўне|ўни|уни)(bir|biri|бир|икки|ики|иши|уч|у4|ул|тўрт|турт|торт|тут|турк|беш|6еш|бей|олти|олты|онги|етти|этти|ети|етис|саккиз|сакиз|саккис|тўққиз|тўккиз|туққиз|туккиз|ўккиз|иқки|иккн|еттиi|эттиi)/gi, 'ўн $1');
     cleanText = cleanText.replace(/(?:йигирма|йигир|иеирма|иигирма|yigirma)(bir|biri|бир|икки|ики|иши|уч|у4|ул|тўрт|турт|торт|тут|турк|беш|6еш|бей|олти|олты|онги|етти|этти|ети|етис|саккиз|сакиз|саккис|тўққиз|тўккиз|туққиз|туккиз|ўккиз)/gi, 'йигирма $1');
     cleanText = cleanText.replace(/(?:ўттиз|оттиз|уттиз|ўтиз)(bir|biri|бир|икки|ики|иши|уч|у4|ул|тўрт|турт|торт|тут|турк|беш|6еш|бей|олти|олты|онги|етти|этти|ети|етис|саккиз|сакиз|саккис|тўққиз|тўккиз|туққиз|туккиз|ўккиз)/gi, 'ўттиз $1');
 
-    cleanText = cleanText.replace(/((?:ўн|он|ун|йигирма|ўттиз|қирқ|еллик|олтмиш|етмиш|саксон|тўқсон))\s*[-—–]\s*((?:бир|икки|уч|тўрт|беш|олти|онги|онти|етти|саккиз|тўққиз|иши|ул))/gi, '$1 $2');
     const hasExplicitPlus = /\+|[қкk][ўоu]ш|qosh|qush|plus|пл[юu]с/i.test(cleanText);
-    const hasExplicitMinus = /(?:\s[-—–=]\s|ай[ррл]|ayir|olish|minus|м[инu]нус)/i.test(cleanText);
+    const hasExplicitMinus = /(?:[-—–]|ай[ррл]|ayir|olish|minus|м[инu]нус)/i.test(cleanText);
 
     let clean = cleanText.replace(/[€£]/g, 'e').replace(/[@]/g, 'a').toLowerCase()
       .replace(/[|="?~`_\r\n]/g, ' ').trim();
@@ -223,9 +229,10 @@ export class CaptchaSolver {
       .replace(/иги\s*иа/gi, 'йигирма').replace(/играет\b/gi, 'йигирма')
       .replace(/\blr\b/gi, '').trim();
 
-    const cleanTokensText = clean.replace(/[-+*—–]/g, ' ');
-    const tokens = cleanTokensText.split(/\s+/).filter(Boolean);
+    // Belgilarni ('+', '-') ajratib tokenlarga aylantiramiz
+    const rawTokens = clean.replace(/[-—–]/g, ' - ').replace(/\+/g, ' + ').split(/\s+/).filter(Boolean);
     const parsedNumbers: number[] = [];
+    let detectedOp: '+' | '-' | null = hasExplicitPlus ? '+' : (hasExplicitMinus ? '-' : null);
 
     const getTensValue = (t: string): number => {
       if (/(?:тўқсон|токсон|туқсон)/i.test(t)) return 90;
@@ -239,11 +246,19 @@ export class CaptchaSolver {
       return 10;
     };
 
-    for (let i = 0; i < tokens.length; i++) {
-      const token = tokens[i]!;
-      if (/^(?:ай[инu]р[инu]ш|ayirish|ол[инu]ш|olish|м[инu]нус|minus|қўш[инu]ш|qoshish|qushish|пл[юu]с|plus)$/i.test(token)) continue;
+    for (let i = 0; i < rawTokens.length; i++) {
+      const token = rawTokens[i]!;
+      if (token === '+' || token === '-') {
+        detectedOp = token;
+        continue;
+      }
+      if (/^(?:ай[инu]р[инu]ш|ayirish|ол[инu]ш|olish|м[инu]нус|minus|қўш[инu]ш|qoshish|qushish|пл[юu]с|plus)$/i.test(token)) {
+        if (/ай|minus|olish/i.test(token)) detectedOp = '-';
+        if (/қўш|plus/i.test(token)) detectedOp = '+';
+        continue;
+      }
 
-      const isTens = new RegExp(`${B_START}(?:ўн|он|ун|уни|ўни|on|yn|yн|йигирма|й?[инuй]г[инuй]рма|йигир|иеирма|иигирма|yigirma|дигиома|шиғиома|ўттиз|оттиз|қирқ|еллик|олтмиш|етмиш|саксон|тўқсон)${B_END}`, 'i').test(token) && !/(?:тўрт|турт|торт|тут|турк)/i.test(token);
+      const isTens = /(?:ўн|он|ун|уни|ўни|on|yn|yн|йигирма|й?[инuй]г[инuй]рма|йигир|иеирма|иигирма|yigirma|дигиома|шиғиома|йирир|йирирм|ййрарма|йигарма|йигирм|игирма|йигрма|ўттиз|оттиз|қирқ|еллик|олтмиш|етмиш|саксон|тўқсон)/i.test(token) && !/(?:тўрт|турт|торт|тут|турк)/i.test(token);
       const tensVal = getTensValue(token);
 
       if (isTens) {
@@ -252,8 +267,9 @@ export class CaptchaSolver {
           parsedNumbers.push(selfVal);
           continue;
         }
-        if (i + 1 < tokens.length) {
-          const nextToken = tokens[i + 1]!;
+        // Agar keyingi token operator bo'lmasa va birlik bo'lsa (masalan "йигирма" "бир"):
+        if (i + 1 < rawTokens.length && rawTokens[i + 1] !== '+' && rawTokens[i + 1] !== '-') {
+          const nextToken = rawTokens[i + 1]!;
           const nextVal = this.parseSingleNumber(nextToken);
           if (nextVal !== null && nextVal >= 1 && nextVal <= 9) {
             parsedNumbers.push(tensVal + nextVal);
@@ -300,13 +316,23 @@ export class CaptchaSolver {
       n1 = 10 + n1;
     }
 
-    let op = '+';
-    if (hasExplicitPlus) {
-      op = '+';
-    } else if (hasExplicitMinus && n1 > n2) {
-      op = '-';
-    } else {
-      op = is100px ? '-' : '+';
+    // Agar matnda ikkita o'nlik ketma-ket kelsa (masalan "йигирма ўн"), bu OCR xatosi (hallucination), bitta kapchada 2 ta o'nlik bo'lmaydi!
+    if (n1 % 10 === 0 && n2 % 10 === 0 && n1 >= 10 && n2 >= 10) return null;
+
+    // 1-qatorli captchalarda agar explicit operator (+ yoki -) topilmagan bo'lsa, taxmin qilmaymiz (null qaytarib boshqa thresholdni kutamiz)
+    if (!is100px && detectedOp === null && !hasExplicitPlus && !hasExplicitMinus) {
+      return null;
+    }
+
+    let op = detectedOp ?? (is100px ? '-' : '+');
+    if (detectedOp === null) {
+      if (hasExplicitPlus) {
+        op = '+';
+      } else if (hasExplicitMinus && n1 > n2) {
+        op = '-';
+      } else {
+        op = is100px ? '-' : '+';
+      }
     }
 
     const resVal = op === '+' ? (n1 + n2) : Math.abs(n1 - n2);
