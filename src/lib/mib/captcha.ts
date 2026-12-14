@@ -311,10 +311,11 @@ export class CaptchaSolver {
     if (parsedNumbers.length < 2 || n1 === null || n2 === null) return null;
     if (parsedNumbers.length > 3) return null;
 
-    // 2-qatorli (100px) captchalarda 1-son (n1) har doim 10 va undan katta (o'nlik) bo'ladi
-    if (is100px && n1 >= 1 && n1 <= 9) {
-      n1 = 10 + n1;
-    }
+    // 2-qatorli (100px) captchalarda agar n1 va n2 bir xil bo'lsa (masalan 5 va 5), bu 1-qator o'rniga pastki qator o'qilgan xato
+    if (is100px && n1 === n2) return null;
+
+    // 2-qatorli (100px) captchalarda 1-son (n1) haqiqiy o'nlik (>= 10) bo'lishi shart! Agar n1 < 10 bo'lsa, demak yuqori qator to'liq o'qilmagan.
+    if (is100px && n1 < 10) return null;
 
     // Agar matnda ikkita o'nlik ketma-ket kelsa (masalan "йигирма ўн"), bu OCR xatosi (hallucination), bitta kapchada 2 ta o'nlik bo'lmaydi!
     if (n1 % 10 === 0 && n2 % 10 === 0 && n1 >= 10 && n2 >= 10) return null;
