@@ -29,7 +29,8 @@
     "react-dom": "^18.3.1",
     "tesseract.js": "^7.0.0",
     "undici": "^6.28.1",
-    "ws": "^8.21.2"
+    "ws": "^8.21.2",
+    "@anthropic-ai/sdk": "^1.21.0"
   },
   "devDependencies": {
     "@fontsource/arimo": "^5.2.8",
