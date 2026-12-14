@@ -1,6 +1,10 @@
 import path from 'path';
-import * as ort from 'onnxruntime-node';
-import sharp from 'sharp';
+import fs from 'fs';
+
+// onnxruntime-node / sharp are optional (not declared in package.json) — load lazily so a missing
+// module disables only the ONNX fallback instead of breaking the whole captcha solver at import time.
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Ort = any;
 
 const CHARS = " абвгдеёжзийклмнопрстуфхцчшщъыьэюяўқғҳ0123456789+-=";
 const IDX2CHAR: Record<number, string> = {};
@@ -15,16 +19,38 @@ const NUMBER_MAP: Record<string, number> = {
 };
 
 export class OnnxCaptchaSolver {
-  private session: ort.InferenceSession | null = null;
+  private session: any = null;
+  private ort: Ort = null;
+  private sharp: any = null;
+  private unavailable = false; // set once init fails — don't retry on every captcha
 
   async init() {
-    if (this.session) return;
-    const modelPath = path.join(process.cwd(), 'data', 'models', 'mib_crnn.onnx');
-    this.session = await ort.InferenceSession.create(modelPath);
+    if (this.session || this.unavailable) return;
+    try {
+      const modelPath = path.join(process.cwd(), 'data', 'models', 'mib_crnn.onnx');
+      if (!fs.existsSync(modelPath)) throw new Error('model missing');
+      const ortMod = 'onnxruntime-node';
+      const sharpMod = 'sharp';
+      this.ort = await import(/* webpackIgnore: true */ ortMod);
+      const sh = await import(/* webpackIgnore: true */ sharpMod);
+      this.sharp = sh.default ?? sh;
+      this.session = await this.ort.InferenceSession.create(modelPath);
+    } catch {
+      this.unavailable = true;
+      this.session = null;
+    }
+  }
+
+  async terminate(): Promise<void> {
+    try { await this.session?.release?.(); } catch { /* ignore */ }
+    this.session = null;
   }
 
   async solve(buffer: Buffer): Promise<number | null> {
     if (!this.session) await this.init();
+    if (!this.session) return null;
+    const ort = this.ort;
+    const sharp = this.sharp;
 
     try {
       const imageBuffer = await sharp(buffer)
@@ -40,7 +66,7 @@ export class OnnxCaptchaSolver {
 
       const inputTensor = new ort.Tensor('float32', floatData, [1, 1, 48, 256]);
       const results = await this.session!.run({ input: inputTensor });
-      const output = results.output;
+      const output = results.output ?? (Object.values(results)[0] as any);
 
       const dims = output.dims;
       const seqLen = dims[1];
@@ -101,7 +127,7 @@ export class OnnxCaptchaSolver {
     if (currentNum > 0) numbers.push(currentNum);
 
     if (numbers.length >= 2 && operator) {
-      return operator === '+' ? numbers[0] + numbers[1] : numbers[0] - numbers[1];
+      return operator === '+' ? numbers[0] + numbers[1] : Math.abs(numbers[0] - numbers[1]);
     }
     return null;
   }

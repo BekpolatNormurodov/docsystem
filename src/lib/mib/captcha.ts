@@ -36,6 +36,19 @@ function paethPredictor(a: number, b: number, c: number): number {
   return c;
 }
 
+// Returns bytes-per-pixel for supported PNGs (8-bit, non-interlaced, gray/gray+alpha/RGB/RGBA), else null.
+function pngBpp(buf: Buffer): number | null {
+  const bitDepth = buf[24];
+  const colorType = buf[25];
+  const interlace = buf[28];
+  if (bitDepth !== 8 || interlace !== 0) return null;
+  if (colorType === 0) return 1;
+  if (colorType === 4) return 2;
+  if (colorType === 2) return 3;
+  if (colorType === 6) return 4;
+  return null; // palette (3) unsupported
+}
+
 const MIN_RUN_H = 5; // minimum vertical dark-pixel run to keep a column (noise lines are 2-4px)
 
 // maxSat: HSV saturation threshold — pixels with sat > maxSat are colorful noise, kept white.
@@ -46,7 +59,8 @@ export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 175, scale = 
   try {
     const width = buf.readUInt32BE(16);
     const height = buf.readUInt32BE(20);
-    const colorType = buf[25];
+    const bpp = pngBpp(buf);
+    if (bpp === null) return buf;
 
     let pos = 8;
     const idatChunks: Buffer[] = [];
@@ -58,7 +72,6 @@ export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 175, scale = 
     }
     const decompressed = zlib.inflateSync(Buffer.concat(idatChunks));
 
-    const bpp = colorType === 6 ? 4 : (colorType === 2 ? 3 : 1);
     const stride = width * bpp;
     const rowLen = 1 + stride;
 
@@ -95,8 +108,8 @@ export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 175, scale = 
         for (let y = 0; y < height; y++) {
           const idx = (y * width + x) * bpp;
           const r = rawPixels[idx]!;
-          const g = rawPixels[idx + 1]!;
-          const b = rawPixels[idx + 2]!;
+          const g = bpp >= 3 ? rawPixels[idx + 1]! : r;
+          const b = bpp >= 3 ? rawPixels[idx + 2]! : r;
           const lum = 0.299 * r + 0.587 * g + 0.114 * b;
           const maxC = Math.max(r, g, b);
           const minC = Math.min(r, g, b);
@@ -133,8 +146,8 @@ export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 175, scale = 
       for (let x = 0; x < width; x++) {
         const idx = (y * width + x) * bpp;
         const r = rawPixels[idx]!;
-        const g = rawPixels[idx + 1]!;
-        const b = rawPixels[idx + 2]!;
+        const g = bpp >= 3 ? rawPixels[idx + 1]! : r;
+        const b = bpp >= 3 ? rawPixels[idx + 2]! : r;
         const lum = 0.299 * r + 0.587 * g + 0.114 * b;
 
         // Saturation filter: colorful noise lines (orange, teal, purple) have high HSV saturation.
@@ -174,8 +187,8 @@ export function findRowSplit(buf: Buffer, threshold = 175): number | null {
     const width = buf.readUInt32BE(16);
     const height = buf.readUInt32BE(20);
     if (height < 70) return null;
-    const colorType = buf[25];
-    const bpp = colorType === 6 ? 4 : (colorType === 2 ? 3 : 1);
+    const bpp = pngBpp(buf);
+    if (bpp === null) return null;
 
     let pos = 8;
     const idatChunks: Buffer[] = [];
@@ -218,8 +231,8 @@ export function findRowSplit(buf: Buffer, threshold = 175): number | null {
       for (let x = 0; x < width; x++) {
         const idx = (y * width + x) * bpp;
         const r = rawPixels[idx]!;
-        const g = rawPixels[idx + 1] ?? r;
-        const b = rawPixels[idx + 2] ?? r;
+        const g = (bpp >= 3 ? rawPixels[idx + 1]! : r);
+        const b = (bpp >= 3 ? rawPixels[idx + 2]! : r);
         if (0.299 * r + 0.587 * g + 0.114 * b < threshold) darkCount++;
       }
       if (darkCount < minDark) {
@@ -236,10 +249,10 @@ export function findRowSplit(buf: Buffer, threshold = 175): number | null {
     let n1Dark = 0, n2Dark = 0;
     for (let x = 0; x < width; x++) {
       const idx1 = (n1y * width + x) * bpp;
-      const r1 = rawPixels[idx1]!; const g1 = rawPixels[idx1 + 1] ?? r1; const b1 = rawPixels[idx1 + 2] ?? r1;
+      const r1 = rawPixels[idx1]!; const g1 = (bpp >= 3 ? rawPixels[idx1 + 1]! : r1); const b1 = (bpp >= 3 ? rawPixels[idx1 + 2]! : r1);
       if (0.299 * r1 + 0.587 * g1 + 0.114 * b1 < threshold) n1Dark++;
       const idx2 = (n2y * width + x) * bpp;
-      const r2 = rawPixels[idx2]!; const g2 = rawPixels[idx2 + 1] ?? r2; const b2 = rawPixels[idx2 + 2] ?? r2;
+      const r2 = rawPixels[idx2]!; const g2 = (bpp >= 3 ? rawPixels[idx2 + 1]! : r2); const b2 = (bpp >= 3 ? rawPixels[idx2 + 2]! : r2);
       if (0.299 * r2 + 0.587 * g2 + 0.114 * b2 < threshold) n2Dark++;
     }
     const avgNeighbor = (n1Dark + n2Dark) / 2;
@@ -255,13 +268,19 @@ export class CaptchaSolver {
   private worker: Worker | null = null;
   private ready = false;
 
+  private initPromise: Promise<void> | null = null;
+
   async init(): Promise<void> {
     if (this.ready && this.worker) return;
-    const langPath = LANG_PATH;
-    const lang = ['uzb_cyrl', 'rus', 'eng'];
-
-    this.worker = await createWorker(lang, 1, { langPath, gzip: false, cachePath: os.tmpdir() } as never);
-    this.ready = true;
+    if (!this.initPromise) {
+      this.initPromise = (async () => {
+        const langPath = LANG_PATH;
+        const lang = ['uzb_cyrl', 'rus', 'eng'];
+        this.worker = await createWorker(lang, 1, { langPath, gzip: false, cachePath: os.tmpdir() } as never);
+        this.ready = true;
+      })().finally(() => { this.initPromise = null; });
+    }
+    await this.initPromise;
   }
 
   parseSingleNumber(token: string | null): number | null {
@@ -445,11 +464,13 @@ export class CaptchaSolver {
   }
 
   async terminate(): Promise<void> {
+    if (this.initPromise) await this.initPromise.catch(() => {});
     if (this.worker) {
       await this.worker.terminate().catch(() => {});
       this.worker = null;
       this.ready = false;
     }
+    await onnxSolver.terminate().catch(() => {});
   }
 
   async solve(imageBuffer: Buffer): Promise<string | null> {
@@ -463,9 +484,11 @@ export class CaptchaSolver {
 
     try {
       let is100px = false;
+      let imgH = 100;
       if (isPng && imageBuffer.length >= 24) {
         const h = imageBuffer.readUInt32BE(20);
         if (h >= 90) is100px = true;
+        imgH = h;
       }
 
       // 1-bosqich: 2-qatorli (100px) captchalarni top/bottom bo'lib o'qish
@@ -490,7 +513,7 @@ export class CaptchaSolver {
               for (const psm of ['6', '8', '13', '7', '11']) {
                 await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
                 const rT = await this.worker.recognize(imageBuffer, { rectangle: { left: leftX, top: 0, width: widthW, height: topH } });
-                const rB = await this.worker.recognize(imageBuffer, { rectangle: { left: leftX, top: botY, width: widthW, height: Math.min(100 - botY, 60) } });
+                const rB = await this.worker.recognize(imageBuffer, { rectangle: { left: leftX, top: botY, width: widthW, height: Math.max(10, Math.min(imgH - botY, 60)) } });
                 const tT = rT.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
                 const tB = rB.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
 
@@ -524,7 +547,7 @@ export class CaptchaSolver {
                     for (const psm of ['6', '8', '13', '7']) {
                       await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
                       const rT = await this.worker.recognize(bmpBuf, { rectangle: { left: leftX, top: 0, width: widthW, height: topH } });
-                      const rB = await this.worker.recognize(bmpBuf, { rectangle: { left: leftX, top: botY, width: widthW, height: Math.min(300 - botY, 180) } });
+                      const rB = await this.worker.recognize(bmpBuf, { rectangle: { left: leftX, top: botY, width: widthW, height: Math.max(30, Math.min(imgH * 3 - botY, 180)) } });
                       const tT = rT.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
                       const tB = rB.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
                       const hasPlus1 = /\+|[қкk][ўоu]ш|qosh|qush|plus|пл[юu]с/i.test(tT) || /[сc]$/i.test(tT);
@@ -586,7 +609,7 @@ export class CaptchaSolver {
     if (calculated === null) {
       try {
         const onnxResult = await onnxSolver.solve(imageBuffer);
-        if (onnxResult !== null) {
+        if (onnxResult !== null && Number.isInteger(onnxResult) && onnxResult >= 1 && onnxResult <= 39) {
           calculated = String(onnxResult);
         }
       } catch { /* ignore */ }
