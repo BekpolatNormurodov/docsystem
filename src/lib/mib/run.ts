@@ -412,9 +412,8 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   const simSig = (l: ActiveSim[]) => l.map((x) => `${x.id}:${x.phone}:${x.tagged ? 1 : 0}`).join(',');
   const simName = (x: { label: string; phone: string }) => `${x.label} …${x.phone.slice(-4)}`;
   const usableSims = () => { const now = Date.now(); const u = sims.filter((x) => (simBench.get(x.id) ?? 0) <= now); return u.length ? u : sims; };
-  // Kodlar SIM bo'yicha ajratiladimi (hamma ishlatilayotgan SIM o'z manzilidan SMS olganmi).
-  // Kodlar SIM bo'yicha ajratiladi — hamma SIM o'z kodini belgilab olgan (dam olayotgani ham hisob).
-  const perSimMode = () => sims.length > 1 && sims.every((x) => x.tagged);
+  // Har SIM o'z webhook (?sim=s1..s4) yoki slotiga ega — ko'p SIM bo'lsa DOIM parallel oyna (N × SMS_WINDOW).
+  const perSimMode = () => sims.length > 1;
   // Oyna: ishlatiladigan har SIMga SMS_WINDOW; dam olayotgan SIMning kutayotgan ishlari ALOHIDA hisob —
   // ular boshqa SIMning joyini band qilmasin (aks holda bitta SIM jimib qolsa umumiy tezlik ikki barobar tushardi).
   const windowCap = () => {
@@ -972,7 +971,11 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     const attemptNo = (client.attempts ?? 0) + 1;
     const listOnly = mode === 'detail' ? false : (cfg.deepDetail && sims.length > 0 && (mode === 'list' || (mode === undefined && cfg.twoPhase && (client.attempts ?? 0) === 0)));
 
-    await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'RUNNING', attempts: { increment: 1 } } });
+    const claimed = await prisma.mibClient.updateMany({
+      where: { id: client.id, status: mode === 'detail' ? { in: ['PENDING', 'DONE'] } : 'PENDING' },
+      data: { status: 'RUNNING', attempts: { increment: 1 } },
+    });
+    if (claimed.count === 0) return true;
 
     // HAR BIR STEP-2 PINFL O'ZINING SHAXSIY IZOLYATSIYALANGAN SESSIYASIDA (1 sticky IP + 1 JSESSIONID) ISHLAYDI:
     // boshqa PINFLning qidiruvi yoki xatosi bu PINFLning kutayotgan SMS verify_form sessiyasiga mutlaqo tegmaydi!
@@ -1182,53 +1185,64 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       step1Finished = true;
     };
 
+    const STEP2_SLOTS = 4;
     const step2Loop = async () => {
-      while (await stillRunning(reportId)) {
-        const liveCfg = await getMibConfig().catch(() => null);
-        if (liveCfg) { cfg.deepDetail = liveCfg.deepDetail; cfg.twoPhase = liveCfg.twoPhase; }
-        const freshSims = await getActiveSims().catch(() => null);
-        if (freshSims && freshSims.length > 0) sims = freshSims;
-        if (!(cfg.deepDetail && sims.length > 0)) {
-          if (step1Finished) break;
-          await sleep(3000);
-          continue;
-        }
-        await drainOnce();
-        if (inflight.length >= windowCap()) {
-          await sleep(1500);
-          continue;
-        }
-        const mode = cfg.twoPhase ? 'detail' : undefined;
-        const queued = await searchAndQueue(mode);
-        if (queued) continue;
+      log(`⚡️ 2-bosqich: ${STEP2_SLOTS} ta parallel oqim (${sims.length} SIM × ${SMS_WINDOW} = ${windowCap()} SMS oyna) ishga tushirildi...`);
+      await Promise.all(
+        Array.from({ length: STEP2_SLOTS }, async (_, workerIdx) => {
+          if (workerIdx > 0) await sleep(workerIdx * 800);
+          while (await stillRunning(reportId)) {
+            const liveCfg = await getMibConfig().catch(() => null);
+            if (liveCfg) { cfg.deepDetail = liveCfg.deepDetail; cfg.twoPhase = liveCfg.twoPhase; }
+            const freshSims = await getActiveSims().catch(() => null);
+            if (freshSims && freshSims.length > 0 && simSig(freshSims) !== simSig(sims)) {
+              sims = freshSims;
+              log(`SIM: ${sims.map(simName).join(', ')} · parallel ${windowCap()} SMS`);
+              publish();
+            }
+            if (!(cfg.deepDetail && sims.length > 0)) {
+              if (step1Finished) break;
+              await sleep(3000);
+              continue;
+            }
+            await drainOnce();
+            if (inflight.length >= windowCap()) {
+              await sleep(1500);
+              continue;
+            }
+            const mode = cfg.twoPhase ? 'detail' : undefined;
+            const queued = await searchAndQueue(mode);
+            if (queued) continue;
 
-        // Hozircha 2-bosqich navbatda mijoz yo'q:
-        if (!step1Finished) {
-          // 1-bosqich hali yangi mijozlarni tekshirib 2-bosqichga uzatyapti — qisqa kutib yana qaraymiz
-          await sleep(2000);
-          continue;
-        }
-        // 1-bosqich tugagan: «uchishdagi» SMS'lar bitishini kutamiz (ular orasida qayta PENDING bo'ladigani chiqishi mumkin)
-        if (inflight.length > 0) {
-          await waitOneSlot();
-          continue;
-        }
-        const again = await requeueMissingDetail(reportId);
-        if (again > 0) {
-          log(`↻ ${again} ta mijozda bizniki ish detalsiz qolgan — qayta tortiladi`);
-          continue;
-        }
-        const leftDetail = await prisma.mibClient.count({
-          where: {
-            reportId,
-            status: 'PENDING',
-            ...(cfg.twoPhase ? { checkedAt: { not: null } } : {}),
-            attempts: { lt: MAX_DETAIL_ATTEMPTS },
-          },
-        });
-        if (leftDetail > 0) continue;
-        break;
-      }
+            // Hozircha 2-bosqich navbatda mijoz yo'q:
+            if (!step1Finished) {
+              await sleep(2000);
+              continue;
+            }
+            if (inflight.length > 0) {
+              await waitOneSlot();
+              continue;
+            }
+            if (workerIdx === 0) {
+              const again = await requeueMissingDetail(reportId);
+              if (again > 0) {
+                log(`↻ ${again} ta mijozda bizniki ish detalsiz qolgan — qayta tortiladi`);
+                continue;
+              }
+            }
+            const leftDetail = await prisma.mibClient.count({
+              where: {
+                reportId,
+                status: 'PENDING',
+                ...(cfg.twoPhase ? { checkedAt: { not: null } } : {}),
+                attempts: { lt: MAX_DETAIL_ATTEMPTS },
+              },
+            });
+            if (leftDetail > 0) { await sleep(1000); continue; }
+            break;
+          }
+        }),
+      );
     };
 
     if (cfg.twoPhase || !cfg.deepDetail || sims.length === 0) {

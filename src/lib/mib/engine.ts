@@ -645,7 +645,8 @@ export class MibEngine {
   async prepareAndRequestSms(monitoringUrl: string, pinfl: string, workNumber: string, phone: string): Promise<{ success: boolean; step16Url: string; verifyFormAction: string }> {
     let res = await this.request(monitoringUrl);
     let html = await res.text();
-    while (REDIRECTS.includes(res.status)) {
+    let redirs = 0;
+    while (REDIRECTS.includes(res.status) && redirs++ < 5) {
       const loc = res.headers.get('location');
       if (!loc) break;
       const nextUrl = new URL(loc, res.url || `${this.baseUrl}/`).href;
@@ -816,7 +817,8 @@ export class MibEngine {
   async fetchExecutionDetails(step19Url: string): Promise<Step19Details> {
     let res = await this.request(step19Url);
     let html = await res.text();
-    while (REDIRECTS.includes(res.status)) {
+    let redirs = 0;
+    while (REDIRECTS.includes(res.status) && redirs++ < 5) {
       const loc = res.headers.get('location');
       if (!loc) break;
       const nextUrl = new URL(loc, res.url || step19Url).href;
