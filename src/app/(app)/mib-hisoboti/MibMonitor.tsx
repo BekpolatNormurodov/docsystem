@@ -418,10 +418,10 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
               const gAnyFresh = g.sims.some((s) => s.state === 'on' && s.st?.lastOkAt && Date.now() - s.st.lastOkAt < 3 * 60_000);
               const gAllOff = gOn === 0;
               return (
-                <div key={g.id} className={cx('overflow-hidden rounded-2xl border bg-surface shadow-sm transition-colors',
-                  gAllOff ? 'border-line/70 opacity-70' : gAnyFresh ? 'border-emerald-500/25' : 'border-line',
+                <div key={g.id} className={cx('overflow-hidden rounded-2xl border border-line bg-surface',
+                  gAllOff && 'opacity-65',
                   g.sims.length > 1 && 'md:col-span-2')}>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-surface-2/50 px-4 py-2.5">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-surface-2 px-4 py-2.5">
                     <span className={cx('grid h-8 w-8 shrink-0 place-items-center rounded-xl border',
                       gAllOff ? 'border-line bg-surface text-muted' : gAnyFresh ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300' : 'border-brand-500/30 bg-brand-500/10 text-brand-600 dark:text-brand-300')}>
                       <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="6" y="2" width="12" height="20" rx="2.5" /><path d="M11 18h2" /></svg>
@@ -476,7 +476,7 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
                               </div>
                               <div className="mt-0.5 text-[11px] tabular-nums text-muted">…{s.last4} · {s.slot ? `${s.slot}-slot` : t('slot nomaʼlum')}{tout ? ` · ${t('kutish')} ${fmtDur(tout)}` : ''}</div>
                             </div>
-                            <button onClick={() => setSimF((v) => (v === s.last4 ? '' : s.last4))} className={cx('shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors', simF === s.last4 ? 'border-brand-500 bg-brand-500 text-white' : 'border-line bg-surface-2/40 text-muted hover:text-fg')}>
+                            <button onClick={() => setSimF((v) => (v === s.last4 ? '' : s.last4))} className={cx('shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors', simF === s.last4 ? 'border-brand-500 bg-brand-500 text-white' : 'border-line bg-surface-2 text-muted hover:text-fg')}>
                               {simF === s.last4 ? t('Filtr ✓') : t('Loglar')}
                             </button>
                           </div>
@@ -489,7 +489,7 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
                               [n(st?.miss ?? 0), t('kelmadi'), st?.miss ? 'text-rose-600 dark:text-rose-300' : 'text-muted'],
                               [okPct == null ? '—' : `${okPct}%`, t('aniqlik'), okPct == null ? 'text-muted' : okPct >= 85 ? 'text-emerald-600 dark:text-emerald-300' : okPct >= 60 ? 'text-amber-600 dark:text-amber-300' : 'text-rose-600 dark:text-rose-300'],
                             ].map(([v, l, c]) => (
-                              <div key={l} className="rounded-lg border border-line/80 bg-surface-2/35 py-1.5">
+                              <div key={l} className="rounded-lg border border-line bg-surface-2 py-1.5">
                                 <div className={cx('text-sm font-bold tabular-nums', c)}>{v}</div>
                                 <div className="text-[10px] text-muted">{l}</div>
                               </div>
@@ -517,7 +517,7 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
                                 const lim = Math.max(1, (w.until - w.at) / 1000);
                                 const frac = Math.min(1, el / lim);
                                 return (
-                                  <div key={`${w.pinfl}-${w.work}`} className="rounded-lg border border-line/80 bg-surface-2/30 px-2.5 py-1.5">
+                                  <div key={`${w.pinfl}-${w.work}`} className="rounded-lg border border-line bg-surface-2 px-2.5 py-1.5">
                                     <div className="flex items-center gap-2 text-[11px]">
                                       <span className="font-mono font-medium tabular-nums text-fg">{w.pinfl}</span>
                                       <span className="truncate font-mono text-muted">{w.work}</span>
