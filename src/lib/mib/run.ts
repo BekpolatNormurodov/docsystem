@@ -549,16 +549,19 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     drainingPromise = (async () => {
       try {
         while (inflight.length > 0) {
+          const shouldTrace = Date.now() - lastDrainLogAt > 15_000;
+          if (shouldTrace) log(`[drain-1] enter inflight=${inflight.length}`);
           checkStalls(Date.now());
           const minMarker = Math.min(...inflight.map((it) => it.markerId));
+          if (shouldTrace) log(`[drain-2] query minMarker=${minMarker}`);
           const rows = await prisma.mibSms.findMany({
             where: { consumed: false, id: { gt: minMarker }, NOT: { code: '' } },
             select: { id: true, code: true, sim: true, raw: true, createdAt: true },
             orderBy: { id: 'asc' }, take: 60,
           });
-          if (Date.now() - lastDrainLogAt > 15_000) {
+          if (shouldTrace) {
             lastDrainLogAt = Date.now();
-            log(`[drain] inflight=${inflight.length} minMarker=${minMarker} rows=${rows.length} sims=${inflight.map((x) => `${x.simId}:${x.tries}`).join(',')}`);
+            log(`[drain-3] inflight=${inflight.length} minMarker=${minMarker} rows=${rows.length} sims=${inflight.map((x) => `${x.simId}:${x.tries}`).join(',')}`);
           }
           let progressed = false;
           for (const row of rows) {
@@ -601,6 +604,8 @@ export async function runMibReportJob(jobId: number): Promise<void> {
           publish();
           if (!progressed) break;
         }
+      } catch (e: any) {
+        log(`⚠️ drainOnce xatosi: ${(e?.message || String(e)).slice(0, 160)}`);
       } finally {
         drainingPromise = null;
       }
