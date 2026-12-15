@@ -810,7 +810,11 @@ export class MibEngine {
       body: postBody,
     });
     const location = res.headers.get('location');
-    if (!location) throw new Error(`SMS kod noto'g'ri yoki tasdiqlanmadi. Status: ${res.status}`);
+    if (!location) {
+      await res.text().catch(() => '');
+      throw new Error(`SMS kod noto'g'ri yoki tasdiqlanmadi. Status: ${res.status}`);
+    }
+    await res.text().catch(() => '');
     return new URL(location, verifyFormAction).href;
   }
 

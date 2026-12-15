@@ -482,9 +482,18 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   // Bitta kodni o'sha ishning O'Z PINFL MibEngine sessiyasiga (aynan o'sha JSESSIONID + sticky IP) kiritib ko'radi.
   async function attemptCode(item: Inflight, row: { id: number; code: string; sim: string | null; raw: string | null }): Promise<boolean> {
     item.tried.add(row.code); item.tries += 1;
+    log(`[sms] ${item.pinfl} · ${item.workNumber} ← kod ${row.code} (${row.sim ?? 'pool'}) tekshirilmoqda...`);
+    let timer: ReturnType<typeof setTimeout> | null = null;
     try {
-      const step19Url = await item.engine.submitSmsCode(item.verifyFormAction, row.code);
-      const d = await item.engine.fetchExecutionDetails(step19Url);
+      const work = (async () => {
+        const step19Url = await item.engine.submitSmsCode(item.verifyFormAction, row.code);
+        const d = await item.engine.fetchExecutionDetails(step19Url);
+        return { step19Url, d };
+      })();
+      const timeout = new Promise<never>((_, rej) => {
+        timer = setTimeout(() => rej(new Error('SMS kod tekshirish timeout (20s)')), 20_000);
+      });
+      const { d } = await Promise.race([work, timeout]);
       const valid = !!(d && d.executor && d.executor.name && d.executor.name !== 'Nomaʼlum');
       if (!valid) {
         log(`${item.pinfl} · ${item.workNumber} ⚠️ Step19 detal boʻsh (kod=${row.code}, sim=${row.sim ?? 'null'}, exec=${d?.executor?.name ?? 'null'}, len=${item.engine.lastDetailHtml?.length ?? 0})`);
@@ -527,6 +536,8 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     } catch (e: any) {
       log(`${item.pinfl} · ${item.workNumber} ⚠️ SMS kod tekshirish xatosi: ${(e?.message || String(e)).slice(0, 120)}`);
       return false;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
