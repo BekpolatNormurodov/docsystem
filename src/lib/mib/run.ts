@@ -957,9 +957,6 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   //   bizniki ishi detalsiz turgan mijoz. mode berilmasa — oddiy rejim (navbatdagi keyingi mijoz).
   async function searchAndQueue(mode?: 'list' | 'detail'): Promise<boolean> {
     await drainOnce();
-    if (inflight.length >= windowCap()) {
-      await waitOneSlot();
-    }
 
     // Round-Robin Balansli Navbat: Avval umuman tekshirilmagan (attempts: 0),
     // so'ng eng uzoq kutgan mijozlar tartibida olinadi (bitta qiyin PINFLda tiqilib qolmaslik uchun).
@@ -1221,12 +1218,12 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       step1Finished = true;
     };
 
-    const STEP2_SLOTS = 16;
+    const STEP2_SLOTS = 30;
     const step2Loop = async () => {
       log(`⚡️ 2-bosqich: ${STEP2_SLOTS} ta parallel oqim (${sims.length} SIM × ${SMS_WINDOW} = ${windowCap()} SMS oyna) ishga tushirildi...`);
       await Promise.all(
         Array.from({ length: STEP2_SLOTS }, async (_, workerIdx) => {
-          if (workerIdx > 0) await sleep(workerIdx * 300);
+          if (workerIdx > 0) await sleep(workerIdx * 100);
           while (await stillRunning(reportId)) {
             const liveCfg = await getMibConfig().catch(() => null);
             if (liveCfg) { cfg.deepDetail = liveCfg.deepDetail; cfg.twoPhase = liveCfg.twoPhase; }
@@ -1242,7 +1239,10 @@ export async function runMibReportJob(jobId: number): Promise<void> {
               continue;
             }
             await drainOnce();
-            if (inflight.length >= windowCap()) {
+            // Faol workerlar sonini 3 * SIM oynasiga nisbatan moslab ushlaymiz (max 30 ta worker),
+            // shunda Step-1 captcha oldindan yechib qo'yiladi va SIM sloti bo'shashi bilan 0 kutishda SMS ketadi.
+            const activeTarget = Math.min(STEP2_SLOTS, Math.max(windowCap(), sims.length * SMS_WINDOW));
+            if (workerIdx >= activeTarget && inflight.length >= windowCap()) {
               await sleep(500);
               continue;
             }
