@@ -137,6 +137,7 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
   const [q, setQ] = useState('');
   const [paused, setPaused] = useState(false);
   const [follow, setFollow] = useState(true);
+  const [showOffDevs, setShowOffDevs] = useState(false);
   const [, tick] = useState(0); // «… oldin» yozuvlari yangilanib tursin
   const lastId = useRef(0);
   const box = useRef<HTMLDivElement>(null);
@@ -211,6 +212,15 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
     }
     return groups;
   }, [mon?.devices, simRows, t]);
+  const activeDeviceGroups = useMemo(
+    () => deviceGroups.filter((g) => g.sims.some((s) => s.state === 'on' || (s.st?.waiting?.length ?? 0) > 0)),
+    [deviceGroups],
+  );
+  const offDeviceGroups = useMemo(
+    () => deviceGroups.filter((g) => !g.sims.some((s) => s.state === 'on' || (s.st?.waiting?.length ?? 0) > 0)),
+    [deviceGroups],
+  );
+  const visibleDeviceGroups = showOffDevs ? deviceGroups : activeDeviceGroups;
   const unmatched = useMemo(() => {
     const slots = new Set(simRows.map((s) => (s.slot != null ? `slot:${s.slot}` : '')));
     const ids = new Set(simRows.map((s) => s.id));
@@ -361,6 +371,30 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
 
         {/* ── Telefonlar: har bir telefon alohida karta, ichida o'z SIM kartalari (max 2 SIM) ─── */}
         <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold text-fg">{t('Telefonlar va SIM kartalar')}</span>
+              <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-[11px] text-muted tabular-nums">
+                {activeDeviceGroups.length} {t('telefon')} · {onCount} {t('faol SIM')}
+              </span>
+              {run && (
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 tabular-nums">
+                  {simRows.reduce((a, s) => a + (s.st?.waiting?.length ?? 0), 0)}/{onCount * 3} {t('SMS band')}
+                </span>
+              )}
+              {run && typeof run.readySessions === 'number' && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300 tabular-nums">
+                  <span className={cx('h-1.5 w-1.5 rounded-full', run.readySessions > 0 ? 'bg-sky-500' : 'bg-amber-500')} />
+                  {t('Tayyor sessiya')}: <b>{n(run.readySessions)}</b>
+                </span>
+              )}
+            </div>
+            {offDeviceGroups.length > 0 && (
+              <button onClick={() => setShowOffDevs((v) => !v)} className="rounded-lg border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-muted hover:text-fg">
+                {showOffDevs ? t('Oʻchirilganlarni yashirish') : `${t('Oʻchirilgan telefonlar')} (${offDeviceGroups.length})`}
+              </button>
+            )}
+          </div>
           {unmatched.length > 0 && (
             <div className="flex items-center justify-between rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-700 dark:text-amber-300">
               <span>{t('SIMga bogʻlanmagan SMS')}: {unmatched.map((r) => `${r.key === '?' ? t('nomaʼlum') : r.key.replace('slot:', 'SIM ')} ${n(r.count)}`).join(' · ')}</span>
@@ -372,7 +406,7 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
             </div>
           )}
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {deviceGroups.map((g) => {
+            {visibleDeviceGroups.map((g) => {
               const gReq = g.sims.reduce((a, s) => a + (s.st?.requested ?? 0), 0);
               const gOk = g.sims.reduce((a, s) => a + (s.st?.ok ?? 0), 0);
               const gMiss = g.sims.reduce((a, s) => a + (s.st?.miss ?? 0), 0);
@@ -382,27 +416,32 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
               const gDone = gOk + gMiss;
               const gPct = gDone ? Math.round((gOk / gDone) * 100) : null;
               const gAnyFresh = g.sims.some((s) => s.state === 'on' && s.st?.lastOkAt && Date.now() - s.st.lastOkAt < 3 * 60_000);
+              const gAllOff = gOn === 0;
               return (
-                <div key={g.id} className={cx('overflow-hidden rounded-2xl border border-line bg-surface-2/30', g.sims.length > 1 && 'md:col-span-2')}>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-surface/60 px-4 py-2.5">
-                    <span className={cx('grid h-8 w-8 shrink-0 place-items-center rounded-lg', gAnyFresh ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300' : 'bg-brand-500/10 text-brand-600 dark:text-brand-300')}>
+                <div key={g.id} className={cx('overflow-hidden rounded-2xl border bg-surface shadow-sm transition-colors',
+                  gAllOff ? 'border-line/70 opacity-70' : gAnyFresh ? 'border-emerald-500/25' : 'border-line',
+                  g.sims.length > 1 && 'md:col-span-2')}>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-surface-2/50 px-4 py-2.5">
+                    <span className={cx('grid h-8 w-8 shrink-0 place-items-center rounded-xl border',
+                      gAllOff ? 'border-line bg-surface text-muted' : gAnyFresh ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300' : 'border-brand-500/30 bg-brand-500/10 text-brand-600 dark:text-brand-300')}>
                       <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="6" y="2" width="12" height="20" rx="2.5" /><path d="M11 18h2" /></svg>
                     </span>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="truncate text-sm font-semibold">{g.label}</span>
-                        <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-[10px] font-medium text-muted tabular-nums">
-                          {g.sims.length} SIM{gCap > 0 ? ` · ${gWait}/${gCap} SMS` : ''}
+                        <span className="truncate text-sm font-bold tracking-tight">{g.label}</span>
+                        <span className={cx('rounded-full border px-2 py-0.5 text-[10px] font-semibold tabular-nums',
+                          gCap > 0 && gWait >= gCap ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-line bg-surface text-muted')}>
+                          {g.sims.length} SIM{gCap > 0 ? ` · ${gWait}/${gCap} band` : ` · ${t('oʻchiq')}`}
                         </span>
                       </div>
                     </div>
                     <div className="ml-auto flex flex-wrap items-center gap-2 text-[11px] text-muted tabular-nums">
                       <span><b className="text-fg">{n(gReq)}</b> {t('soʻraldi')}</span>
-                      <span>·</span>
+                      <span className="opacity-40">·</span>
                       <span className="text-emerald-600 dark:text-emerald-300"><b>{n(gOk)}</b> {t('keldi')}</span>
                       {gPct != null && (
-                        <span className={cx('rounded-full px-1.5 py-0.5 text-[10px] font-semibold',
-                          gPct >= 85 ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : gPct >= 60 ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'bg-rose-500/10 text-rose-700 dark:text-rose-300')}>
+                        <span className={cx('rounded-full px-2 py-0.5 text-[10px] font-bold',
+                          gPct >= 85 ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : gPct >= 60 ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : 'bg-rose-500/15 text-rose-700 dark:text-rose-300')}>
                           {gPct}%
                         </span>
                       )}
@@ -419,24 +458,25 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
                       const waiting = [...(st?.waiting ?? [])].sort((a, b) => a.at - b.at);
                       const tout = st?.timeoutMs ? Math.round(st.timeoutMs / 1000) : null;
                       return (
-                        <div key={s.id} className={cx('p-3.5', simF === s.last4 && 'bg-brand-500/5')}>
+                        <div key={s.id} className={cx('p-3.5 transition-colors', simF === s.last4 && 'bg-brand-500/5')}>
                           {/* sarlavha: slot · nom · raqam · holat */}
                           <div className="flex items-center gap-2.5">
-                            <div className={cx('relative grid h-10 w-8 shrink-0 place-items-center rounded-md border text-[11px] font-bold', s.tone)} style={{ clipPath: 'polygon(0 0, 72% 0, 100% 22%, 100% 100%, 0 100%)' }}>
-                              {s.slot ? s.slot : '?'}
+                            <div className={cx('relative grid h-10 w-9 shrink-0 place-items-center rounded-lg border text-xs font-bold', s.tone)}>
+                              <span className="text-[8px] font-semibold leading-none opacity-70">SIM</span>
+                              <span className="leading-none">{s.slot ? s.slot : '?'}</span>
                             </div>
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2">
-                                <span className="truncate font-semibold">{s.label}</span>
-                                <span className={cx('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium',
-                                  health === 'ok' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : health === 'bench' ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300' : health === 'slow' ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'bg-surface-2 text-muted')}>
+                                <span className="truncate text-sm font-semibold">{s.label}</span>
+                                <span className={cx('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold',
+                                  health === 'ok' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : health === 'bench' ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300' : health === 'slow' ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : 'bg-surface-2 text-muted')}>
                                   <span className={cx('h-1.5 w-1.5 rounded-full', health === 'ok' ? 'bg-emerald-500' : health === 'bench' ? 'bg-rose-500' : health === 'slow' ? 'bg-amber-500' : 'bg-slate-400')} />
                                   {health === 'ok' ? t('ishlayapti') : health === 'bench' ? `${t('dam')} ${fmtDur(Math.max(0, Math.round((st!.benchedUntil! - Date.now()) / 1000)))}` : health === 'slow' ? t('sekin') : health === 'off' ? t('oʻchiq') : t('kutmoqda')}
                                 </span>
                               </div>
-                              <div className="text-[11px] tabular-nums text-muted">…{s.last4} · {s.slot ? `${s.slot}-slot` : t('slot nomaʼlum')}{tout ? ` · ${t('kutish')} ${fmtDur(tout)}` : ''}</div>
+                              <div className="mt-0.5 text-[11px] tabular-nums text-muted">…{s.last4} · {s.slot ? `${s.slot}-slot` : t('slot nomaʼlum')}{tout ? ` · ${t('kutish')} ${fmtDur(tout)}` : ''}</div>
                             </div>
-                            <button onClick={() => setSimF((v) => (v === s.last4 ? '' : s.last4))} className={cx('shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-medium', simF === s.last4 ? 'border-brand-500 bg-brand-500 text-white' : 'border-line text-muted hover:text-fg')}>
+                            <button onClick={() => setSimF((v) => (v === s.last4 ? '' : s.last4))} className={cx('shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors', simF === s.last4 ? 'border-brand-500 bg-brand-500 text-white' : 'border-line bg-surface-2/40 text-muted hover:text-fg')}>
                               {simF === s.last4 ? t('Filtr ✓') : t('Loglar')}
                             </button>
                           </div>
@@ -449,17 +489,25 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
                               [n(st?.miss ?? 0), t('kelmadi'), st?.miss ? 'text-rose-600 dark:text-rose-300' : 'text-muted'],
                               [okPct == null ? '—' : `${okPct}%`, t('aniqlik'), okPct == null ? 'text-muted' : okPct >= 85 ? 'text-emerald-600 dark:text-emerald-300' : okPct >= 60 ? 'text-amber-600 dark:text-amber-300' : 'text-rose-600 dark:text-rose-300'],
                             ].map(([v, l, c]) => (
-                              <div key={l} className="rounded-lg border border-line bg-surface py-1">
-                                <div className={cx('text-sm font-semibold tabular-nums', c)}>{v}</div>
+                              <div key={l} className="rounded-lg border border-line/80 bg-surface-2/35 py-1.5">
+                                <div className={cx('text-sm font-bold tabular-nums', c)}>{v}</div>
                                 <div className="text-[10px] text-muted">{l}</div>
                               </div>
                             ))}
                           </div>
 
-                          {/* kutilayotgan SMS — har biri uchun taymer */}
-                          <div className="mt-2.5">
-                            <div className="mb-1 flex items-center justify-between text-[11px] text-muted">
-                              <span>{t('Kutilayotgan SMS')} <b className="tabular-nums text-fg">{waiting.length}</b>/3</span>
+                          {/* kutilayotgan SMS — 3 nuqtali vizual indikator + har biri uchun taymer */}
+                          <div className="mt-3">
+                            <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-muted">
+                              <span className="inline-flex items-center gap-1.5">
+                                <span>{t('Kutilayotgan SMS')}</span>
+                                <span className="inline-flex items-center gap-1" aria-hidden>
+                                  {[0, 1, 2].map((idx) => (
+                                    <span key={idx} className={cx('h-2 w-2 rounded-full transition-colors', idx < waiting.length ? 'bg-emerald-500' : 'bg-surface-2 ring-1 ring-line')} />
+                                  ))}
+                                </span>
+                                <b className="tabular-nums text-fg">{waiting.length}/3</b>
+                              </span>
                               <span className="tabular-nums">{t('oxirgi kod')}: {ago(t, st?.lastOkAt)}</span>
                             </div>
                             <div className="space-y-1">
@@ -469,11 +517,11 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
                                 const lim = Math.max(1, (w.until - w.at) / 1000);
                                 const frac = Math.min(1, el / lim);
                                 return (
-                                  <div key={`${w.pinfl}-${w.work}`} className="rounded-lg border border-line bg-surface px-2.5 py-1.5">
+                                  <div key={`${w.pinfl}-${w.work}`} className="rounded-lg border border-line/80 bg-surface-2/30 px-2.5 py-1.5">
                                     <div className="flex items-center gap-2 text-[11px]">
-                                      <span className="font-mono tabular-nums text-fg">{w.pinfl}</span>
+                                      <span className="font-mono font-medium tabular-nums text-fg">{w.pinfl}</span>
                                       <span className="truncate font-mono text-muted">{w.work}</span>
-                                      {w.tries > 0 && <span className="rounded bg-amber-500/10 px-1 text-[10px] text-amber-700 dark:text-amber-300">{w.tries}/3</span>}
+                                      {w.tries > 0 && <span className="rounded bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">{w.tries}/3</span>}
                                       <span className={cx('ml-auto font-mono font-semibold tabular-nums', frac > 0.8 ? 'text-rose-600 dark:text-rose-300' : frac > 0.5 ? 'text-amber-600 dark:text-amber-300' : 'text-fg')}>{fmtDur(Math.round(el))}</span>
                                       <span className="font-mono tabular-nums text-muted">/ {fmtDur(Math.round(lim))}</span>
                                     </div>
@@ -486,7 +534,7 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
                             </div>
                           </div>
 
-                          <div className="mt-2 flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-[11px] text-muted">
+                          <div className="mt-2.5 flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-[11px] text-muted">
                             <span>{t('60 daq ichida kelgan SMS')}: <b className="tabular-nums text-fg">{n(s.recv)}</b>{s.recvAt ? ` · ${ago(t, s.recvAt)}` : ''}</span>
                             {statSince && <span className="tabular-nums">{t('hisob')}: {new Date(statSince).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} {t('dan')}</span>}
                           </div>
