@@ -642,7 +642,13 @@ export class MibEngine {
     return { success: true, pinfl, fio: decodeEntities(fio).trim(), totalDebt: totalDebt.trim(), currentDebt: currentDebt.trim(), cases, step10Url: resultPath };
   }
 
-  async prepareAndRequestSms(monitoringUrl: string, pinfl: string, workNumber: string, phone: string): Promise<{ success: boolean; step16Url: string; verifyFormAction: string }> {
+  async prepareAndRequestSms(
+    monitoringUrl: string,
+    pinfl: string,
+    workNumber: string,
+    phone: string,
+    acquireSlot?: () => Promise<{ phone: string; onFailed: () => void }>,
+  ): Promise<{ success: boolean; step16Url: string; verifyFormAction: string }> {
     let res = await this.request(monitoringUrl);
     let html = await res.text();
     let redirs = 0;
@@ -655,9 +661,11 @@ export class MibEngine {
     }
     const baseMatch = html.match(/Wicket\.Ajax\.baseUrl="([^"]*)";/);
     let baseUrl = baseMatch ? baseMatch[1]! : '';
-    const digits = phone.replace(/\D/g, '');
-    const cleanDigits = digits.startsWith('998') ? digits.substring(3) : digits;
-    const formattedPhone = `(${cleanDigits.substring(0, 2)}) ${cleanDigits.substring(2, 5)} ${cleanDigits.substring(5, 7)} ${cleanDigits.substring(7, 9)}`;
+    const formatPhone = (raw: string) => {
+      const digits = raw.replace(/\D/g, '');
+      const cleanDigits = digits.startsWith('998') ? digits.substring(3) : digits;
+      return `(${cleanDigits.substring(0, 2)}) ${cleanDigits.substring(2, 5)} ${cleanDigits.substring(5, 7)} ${cleanDigits.substring(7, 9)}`;
+    };
     const formMatch = html.match(/<form[^>]*id="pinfl_form"[\s\S]*?<\/form>/i);
     const formHtml = formMatch ? formMatch[0] : html;
     const formActionMatch = formHtml.match(/<form[^>]*action="([^"]*)"/i);
@@ -736,31 +744,39 @@ export class MibEngine {
         await sleep(1000);
         continue;
       }
-      // captcha yechildi — qisqa pauza (300-600ms)
-      await sleep(Math.floor(Math.random() * 300) + 300);
+      // Captcha allaqachon yechilgan! Endi bo'sh SIM slotini olib, kutishsiz DARHOL POST yuboramiz.
+      const slot = acquireSlot ? await acquireSlot() : { phone, onFailed: () => {} };
+      const formattedPhone = formatPhone(slot.phone);
 
-      const postBody = new URLSearchParams({ submit_button: 'x', pinfl: pinfl.trim(), work_number: workNumber.trim(), phone: formattedPhone, secure_code: String(secureCode).trim() }).toString();
-      const postRes = await this.request(formActionUrl, {
-        method: 'POST',
-        headers: { Origin: this.baseUrl, 'Content-Type': 'application/x-www-form-urlencoded', Referer: `${this.baseUrl}/${baseUrl}` },
-        body: postBody,
-      });
+      let postRes: Response;
+      try {
+        const postBody = new URLSearchParams({ submit_button: 'x', pinfl: pinfl.trim(), work_number: workNumber.trim(), phone: formattedPhone, secure_code: String(secureCode).trim() }).toString();
+        postRes = await this.request(formActionUrl, {
+          method: 'POST',
+          headers: { Origin: this.baseUrl, 'Content-Type': 'application/x-www-form-urlencoded', Referer: `${this.baseUrl}/${baseUrl}` },
+          body: postBody,
+        });
+      } catch (e) {
+        slot.onFailed();
+        throw e;
+      }
       const location = postRes.headers.get('location');
       if (location || [301, 302, 303].includes(postRes.status)) {
         const step16Url = new URL(location || '', formActionUrl).href;
-        const step16Res = await this.request(step16Url);
-        const step16Html = await step16Res.text();
+        let step16Html = '';
+        try {
+          const step16Res = await this.request(step16Url);
+          step16Html = await step16Res.text();
+        } catch (e) {
+          slot.onFailed();
+          throw e;
+        }
         const verifyFormMatch = step16Html.match(/<form[^>]*id="verify_form"[^>]*action="([^"]*)"/i)
           || step16Html.match(/<form[^>]*action="([^"]*)"[^>]*id="verify_form"/i);
-        // mib.uz SMS yubora olmasa (limit, raqam, xizmat) xabarni shu sahifada ko'rsatadi. Ilgari bu
-        // tekshirilmas edi — SMS «so'raldi» deb yozilib, kod kelmasa sababi ko'rinmasdi (2026-09-30).
         const feedback = [...step16Html.matchAll(/feedbackPanel(?:ERROR|WARNING|INFO)?[^>]*>\s*<span[^>]*>([^<]{3,300})</gi)]
           .map((m) => m[1]!.replace(/\s+/g, ' ').trim()).filter(Boolean);
         if (!verifyFormMatch) {
-          // SMS tasdiqlash formasi yo'q — demak SMS YUBORILMADI. Ilgari shunga qaramay «so'raldi» deb
-          // qaytarilardi: ish 2 daqiqa bekor kutib «SMS kelmadi» bo'lardi va ayb SIMga yozilardi
-          // (2026-11-23: 5 soatda 131 ta — «kelmadi»larning asosiy qismi). Eng ko'p sabab — captcha
-          // noto'g'ri o'qilgan («Текширув коди нотўғри»): chaqiruvchi sahifani yangidan ochib qayta so'raydi.
+          slot.onFailed();
           const why = feedback.join(' | ').slice(0, 160);
           if (/Текширув коди/i.test(why)) throw new MibSmsNotRequested('captcha', why);
           const txt = step16Html.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -773,6 +789,7 @@ export class MibEngine {
         const verifyFormAction = new URL(rawVerifyAction, step16Url).href;
         return { success: true, step16Url, verifyFormAction };
       }
+      slot.onFailed();
       const errHtml = await postRes.text();
       this.log(`[captcha] 2-bosqich (Monitoring SMS) captcha javobi (${secureCode}) MIB tomonidan rad etildi ✗ (Attempt ${attempt}/${CAPTCHA_ATTEMPTS})`);
 

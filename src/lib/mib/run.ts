@@ -1080,45 +1080,66 @@ export async function runMibReportJob(jobId: number): Promise<void> {
 
       for (const it of ourItems) {
         let sim: ActiveSim | null = null;
-        while (!sim) {
-          if (!(await stillRunning(reportId))) return false;
-          // Wicket sessiyasi ~10 daqiqada eskiradi — 8.5 daqiqadan oshib ketsa eskirgan sessiyaga SMS so'ramaymiz
-          if (pinflEngine.needsSessionRefresh(8.5 * 60_000, 999)) {
-            throw new Error('Wicket sessiya muddati (10 daq) yaqinlashdi — yangi sessiyada qayta uriniladi');
-          }
-          sim = pickSim();
-          if (!sim) {
-            if (inflight.length > 0) await waitOneSlot();
-            else await sleep(400);
-          }
-        }
-        simPending.set(sim.id, (simPending.get(sim.id) ?? 0) + 1);
-        let sms: Awaited<ReturnType<typeof pinflEngine.prepareAndRequestSms>> | null = null;
-        let notReq = '';
+        let simReserved = false;
         let markerId = 0;
-        try {
+        const releaseReserved = () => {
+          if (sim && simReserved) {
+            simPending.set(sim.id, Math.max(0, (simPending.get(sim.id) ?? 1) - 1));
+            simReserved = false;
+          }
+        };
+        const acquireSlot = async () => {
+          sim = null;
+          while (!sim) {
+            if (!(await stillRunning(reportId))) throw new Error('Toʻxtatildi');
+            if (pinflEngine.needsSessionRefresh(8.5 * 60_000, 999)) {
+              throw new Error('Wicket sessiya muddati (10 daq) yaqinlashdi — yangi sessiyada qayta uriniladi');
+            }
+            sim = pickSim();
+            if (!sim) {
+              if (inflight.length > 0) await waitOneSlot();
+              else await sleep(300);
+            }
+          }
+          simPending.set(sim.id, (simPending.get(sim.id) ?? 0) + 1);
+          simReserved = true;
           const gap = lastSmsReqAt + SMS_GAP_MS - Date.now();
           if (gap > 0) await sleep(gap);
           markerId = await maxSmsId();
+          return { phone: sim.phone, onFailed: releaseReserved };
+        };
+
+        let sms: Awaited<ReturnType<typeof pinflEngine.prepareAndRequestSms>> | null = null;
+        let notReq = '';
+        try {
           for (let tryNo = 1; tryNo <= 2 && !sms; tryNo++) {
-            try { sms = await pinflEngine.prepareAndRequestSms(it.monitoringUrl, client.pinfl, it.workNumber, sim.phone); }
-            catch (e) {
+            try {
+              sms = await pinflEngine.prepareAndRequestSms(it.monitoringUrl, client.pinfl, it.workNumber, '', acquireSlot);
+            } catch (e) {
+              releaseReserved();
               if (!(e instanceof MibSmsNotRequested)) throw e;
               notReq = e.message;
               if (e.kind !== 'captcha') break;
-              await sleep(500);
+              await sleep(400);
             }
           }
-          if (sms) {
+          if (sms && sim) {
+            const chosenSim: ActiveSim = sim;
             lastSmsReqAt = Date.now();
             inflight.push({
               clientId: client.id, pinfl: client.pinfl, workNumber: it.workNumber, caseId: it.caseId,
-              verifyFormAction: sms.verifyFormAction, markerId, simId: sim.id, requestedAt: Date.now(),
+              verifyFormAction: sms.verifyFormAction, markerId, simId: chosenSim.id, requestedAt: Date.now(),
               tried: new Set(), tries: 0, engine: pinflEngine,
             });
+            releaseReserved();
+            { const st = stat(chosenSim); st.requested += 1; st.lastReqAt = Date.now(); }
+            publish();
+            log(`${client.pinfl} · ${it.workNumber} → SMS${sims.length > 1 ? ` · ${simName(chosenSim)}` : ''}`);
+          } else {
+            releaseReserved();
           }
         } finally {
-          simPending.set(sim.id, Math.max(0, (simPending.get(sim.id) ?? 1) - 1));
+          releaseReserved();
         }
         if (!sms) {
           log(`${client.pinfl} · ${it.workNumber} ✗ ${notReq}`);
@@ -1129,9 +1150,6 @@ export async function runMibReportJob(jobId: number): Promise<void> {
           if (rem <= 0) await finalizeClient(client.id, client.pinfl);
           continue;
         }
-        { const st = stat(sim); st.requested += 1; st.lastReqAt = Date.now(); }
-        publish();
-        log(`${client.pinfl} · ${it.workNumber} → SMS${sims.length > 1 ? ` · ${simName(sim)}` : ''}`);
       }
       return true;
     } catch (e) {
