@@ -958,6 +958,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       consecErrIds = [];
       if (!search.cases || search.cases.length === 0) {
         log(`${client.pinfl} — MIBda qarzi yoʻq`);
+        await prisma.mibCase.updateMany({ where: { clientId: client.id, detailFetchedAt: null, archivedAt: null }, data: { archivedAt: new Date() } }).catch(() => {});
         await prisma.mibClient.update({
           where: { id: client.id },
           data: { status: 'CLEAN', attempts: 0, fio2: search.fio || null, totalDebt: search.totalDebt || null, currentDebt: search.currentDebt || null, checkedAt: new Date(), error: null },
@@ -967,9 +968,12 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       }
 
       const synced = await syncClientCases(client.id, search.cases, true);
-      // MONOTONIK STATE: bizniki ish topilsa va 2-bosqich yoqilgan bo'lsa — DONE emas, to'g'ridan-to'g'ri
-      // 2-bosqich PENDING (checkedAt != null, attempts: 0) qilinadi! DONE raqami hech qachon -1 ga qaytmaydi!
-      const needStep2 = synced.ours > 0 && cfg.twoPhase && cfg.deepDetail && sims.length > 0;
+      // MONOTONIK STATE: faqat haqiqatan detali olinmagan bizniki ish bo'lsagina 2-bosqichga qo'yamiz
+      // (qayta tekshirishda 1-sahifadagi barcha bizniki ishlar allaqachon olingan bo'lsa, darhol DONE).
+      const needDetailCnt = synced.ours > 0
+        ? await prisma.mibCase.count({ where: { clientId: client.id, isTargetFirm: true, detailFetchedAt: null, archivedAt: null } })
+        : 0;
+      const needStep2 = needDetailCnt > 0 && cfg.twoPhase && cfg.deepDetail && sims.length > 0;
       await prisma.mibClient.update({
         where: { id: client.id },
         data: {
@@ -1105,6 +1109,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       if (!search.cases || search.cases.length === 0) {
         pinflEngine.close();
         log(`${client.pinfl} — MIBda qarzi yoʻq`);
+        await prisma.mibCase.updateMany({ where: { clientId: client.id, detailFetchedAt: null, archivedAt: null }, data: { archivedAt: new Date() } }).catch(() => {});
         await prisma.mibClient.update({ where: { id: client.id }, data: { status: 'CLEAN', attempts: 0, fio2: search.fio || null, totalDebt: search.totalDebt || null, currentDebt: search.currentDebt || null, checkedAt: new Date(), error: null } });
         await bump();
         return true;
