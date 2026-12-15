@@ -1010,28 +1010,45 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   //   mode — PARALLEL 2 bosqich uchun (2026-11-24): 'list' → faqat ro'yxati hali olinmagan mijoz (SMS'siz);
   //   'detail' → detal kerak bo'lgan mijoz (SMS bilan): avval qayta navbatdagi, so'ng ro'yxati olingan-u
   //   bizniki ishi detalsiz turgan mijoz. mode berilmasa — oddiy rejim (navbatdagi keyingi mijoz).
+  let step2ClaimLock: Promise<void> = Promise.resolve();
+  async function claimStep2Client(mode?: 'list' | 'detail') {
+    const prev = step2ClaimLock;
+    let release!: () => void;
+    step2ClaimLock = new Promise<void>((r) => { release = r; });
+    await prev;
+    try {
+      const order = [{ attempts: 'asc' as const }, { checkedAt: 'asc' as const }, { id: 'asc' as const }];
+      const client = mode === 'list'
+        ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', checkedAt: null, attempts: 0 }, orderBy: [{ id: 'asc' }] }))
+          ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', checkedAt: null }, orderBy: order }))
+        : mode === 'detail'
+          ? await prisma.mibClient.findFirst({
+              where: {
+                reportId,
+                status: { in: ['PENDING', 'DONE'] },
+                checkedAt: { not: null },
+                attempts: { lt: MAX_DETAIL_ATTEMPTS },
+                cases: { some: { isTargetFirm: true, detailFetchedAt: null, archivedAt: null } },
+              },
+              orderBy: order,
+            })
+          : (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))
+            ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order }));
+      if (!client) return null;
+      const claimed = await prisma.mibClient.updateMany({
+        where: { id: client.id, status: mode === 'detail' ? { in: ['PENDING', 'DONE'] } : 'PENDING' },
+        data: { status: 'RUNNING', attempts: { increment: 1 } },
+      });
+      return claimed.count > 0 ? client : null;
+    } finally {
+      release();
+    }
+  }
+
   async function searchAndQueue(mode?: 'list' | 'detail'): Promise<boolean> {
     await drainOnce();
 
-    // Round-Robin Balansli Navbat: Avval umuman tekshirilmagan (attempts: 0),
-    // so'ng eng uzoq kutgan mijozlar tartibida olinadi (bitta qiyin PINFLda tiqilib qolmaslik uchun).
-    const order = [{ attempts: 'asc' as const }, { checkedAt: 'asc' as const }, { id: 'asc' as const }];
-    const client = mode === 'list'
-      ? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', checkedAt: null, attempts: 0 }, orderBy: [{ id: 'asc' }] }))
-        ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', checkedAt: null }, orderBy: order }))
-      : mode === 'detail'
-        ? await prisma.mibClient.findFirst({
-            where: {
-              reportId,
-              status: { in: ['PENDING', 'DONE'] },
-              checkedAt: { not: null },
-              attempts: { lt: MAX_DETAIL_ATTEMPTS },
-              cases: { some: { isTargetFirm: true, detailFetchedAt: null, archivedAt: null } },
-            },
-            orderBy: order,
-          })
-        : (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING', attempts: 0 }, orderBy: [{ id: 'asc' }] }))
-          ?? (await prisma.mibClient.findFirst({ where: { reportId, status: 'PENDING' }, orderBy: order }));
+    const client = await claimStep2Client(mode);
     if (!client) return false;
 
     const fresh = await getMibConfig().catch(() => null);
@@ -1044,12 +1061,6 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     }
     const attemptNo = (client.attempts ?? 0) + 1;
     const listOnly = mode === 'detail' ? false : (cfg.deepDetail && sims.length > 0 && (mode === 'list' || (mode === undefined && cfg.twoPhase && (client.attempts ?? 0) === 0)));
-
-    const claimed = await prisma.mibClient.updateMany({
-      where: { id: client.id, status: mode === 'detail' ? { in: ['PENDING', 'DONE'] } : 'PENDING' },
-      data: { status: 'RUNNING', attempts: { increment: 1 } },
-    });
-    if (claimed.count === 0) return true;
 
     // HAR BIR STEP-2 PINFL O'ZINING SHAXSIY IZOLYATSIYALANGAN SESSIYASIDA (1 sticky IP + 1 JSESSIONID) ISHLAYDI:
     // boshqa PINFLning qidiruvi yoki xatosi bu PINFLning kutayotgan SMS verify_form sessiyasiga mutlaqo tegmaydi!
@@ -1301,7 +1312,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       step1Finished = true;
     };
 
-    const STEP2_SLOTS = 35;
+    const STEP2_SLOTS = 50;
     const step2Loop = async () => {
       log(`⚡️ 2-bosqich: ${STEP2_SLOTS} ta parallel oqim (${sims.length} SIM × ${SMS_WINDOW} = ${windowCap()} SMS oyna) ishga tushirildi...`);
       await Promise.all(
