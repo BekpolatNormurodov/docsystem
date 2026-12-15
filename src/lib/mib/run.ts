@@ -39,7 +39,7 @@ const SMS_WINDOW = 3;
 // SIM «sovutish»: bir SIMga so'ralgan SMS ketma-ket shuncha marta kelmasa (SIM o'chgan / balans / forwarder
 // uxlagan) — u SIM_COOLDOWN_MS ga chetlatiladi, ishlar qolgan SIMlarga o'tadi. Yagona SIM chetlatilmaydi.
 const SIM_MAX_MISSES = 6;
-const SMS_GAP_MS = 500;
+const SMS_GAP_MS = 150;
 const SIM_TIMEOUT_MAX_MS = 2 * 60_000;
 const SIM_REST_STEPS_SEC = [5, 20, 60, 120, 300];
 const SIM_COOLDOWN_MS = 60_000;
@@ -396,9 +396,14 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   // SIM bo'yicha kutish muddati: sozlama (default 120 s) yoki shu SIMning kod kelish tezligiga qarab
   // (p90 × 2) — qaysi katta bo'lsa; kech kodlar kuzatilsa qo'shimcha. SIM_TIMEOUT_MAX_MS dan oshmaydi.
   const simTimeout = (simId: string): number => {
+    const extra = simExtra.get(simId) ?? 0;
+    if (extra > 0) return Math.min(SIM_TIMEOUT_MAX_MS, smsTimeoutMs + extra);
     const lat = [...(simLat.get(simId) ?? [])].sort((a, b) => a - b);
-    const p90 = lat.length >= 5 ? lat[Math.floor(lat.length * 0.9)]! * 2 : 0;
-    return Math.min(SIM_TIMEOUT_MAX_MS, Math.max(smsTimeoutMs, p90) + (simExtra.get(simId) ?? 0));
+    if (lat.length >= 3) {
+      const med = lat[Math.floor(lat.length / 2)]!;
+      return Math.min(smsTimeoutMs, Math.max(45_000, med * 5));
+    }
+    return smsTimeoutMs;
   };
   let simRr = 0;
   const simSig = (l: ActiveSim[]) => l.map((x) => `${x.id}:${x.phone}:${x.tagged ? 1 : 0}`).join(',');
@@ -616,16 +621,16 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     }
   }
 
-  // Jimib qolgan SIMni aniqlaydi: eng eski kutayotgan SMS'i odatdagi kelish vaqtidan (median × 3, 30-90 s)
-  // oshib ketgan va shu vaqt ichida bu SIMdan bitta ham kod kelmagan bo'lsa — dam beradi (yangi so'rov yo'q).
+  // Jimib qolgan SIMni aniqlaydi: FAQAT barcha 3/3 sloti to'lib qolib, birorta ham kod kelmayotgan bo'lsa
+  // dam beradi. Bitta SMS yo'qolib 1/3 yoki 2/3 turib qolsa — SIMni to'xtatmaydi, qolgan slotlar to'lib ketaveradi!
   function checkStalls(now: number): void {
-    if (sims.length < 2) return; // yagona SIMga dam berilmaydi — boshqa yo'l yo'q
+    if (sims.length < 2) return;
     for (const x of sims) {
       if ((simBench.get(x.id) ?? 0) > now) continue;
       const waiting = inflight.filter((it) => it.simId === x.id);
-      if (!waiting.length) continue;
+      if (waiting.length < SMS_WINDOW) continue; // faqat 3/3 to'lib qotib qolgandagina dam beramiz
       const oldest = Math.min(...waiting.map((it) => it.requestedAt));
-      if ((simRestFrom.get(x.id) ?? 0) >= oldest) continue; // shu so'rov bo'yicha allaqachon dam berilgan
+      if ((simRestFrom.get(x.id) ?? 0) >= oldest) continue;
       const lat = [...(simLat.get(x.id) ?? [])].sort((a, b) => a - b);
       const med = lat.length ? lat[Math.floor(lat.length / 2)]! : 15_000;
       const stallAfter = Math.min(110_000, Math.max(60_000, med * 4));
@@ -636,7 +641,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       simRestLvl.set(x.id, lvl); simRestFrom.set(x.id, oldest);
       simBench.set(x.id, now + secs * 1000);
       const durLabel = secs < 60 ? `${secs} s` : `${secs / 60} daq`;
-      log(`⏸ ${simName(x)} — ${Math.round((now - oldest) / 1000)} s dan beri SMS kelmayapti · ${durLabel} dam (ishlar ${sims.filter((y) => y.id !== x.id).map(simName).join(', ')} ga)`);
+      log(`⏸ ${simName(x)} — 3/3 band va ${Math.round((now - oldest) / 1000)} s dan beri SMS kelmayapti · ${durLabel} dam`);
     }
   }
 
