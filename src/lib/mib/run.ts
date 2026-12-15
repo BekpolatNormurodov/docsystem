@@ -41,7 +41,7 @@ const SMS_WINDOW = 3;
 const SIM_MAX_MISSES = 4;
 // BITTA TELEFON, 2-6 SIM (2026-12-12): SIM-kartalar va parallel SMS oqimlari orasida 3000ms (3s)
 // Staggered Delay — MIB Rate Limit va Anti-Bot filtrlaridan 100% xavfsiz o'tish uchun.
-const SMS_GAP_MS = 3000;
+const SMS_GAP_MS = 500;
 // Sekin SIM: kodlari kech (3-5 daqiqa, to'da bo'lib) keladigan SIM uchun kutish muddati o'zi uzayadi —
 // kech kod «egasiz» qolib keyingi ishlarga noto'g'ri sinalmasin. Chegara: shuncha ms.
 const SIM_TIMEOUT_MAX_MS = 6 * 60_000;
@@ -616,7 +616,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     if (before === 0) return;
     while (inflight.length >= before && inflight.length > 0) {
       await drainOnce();
-      if (inflight.length >= before && inflight.length > 0) await sleep(1500);
+      if (inflight.length >= before && inflight.length > 0) await sleep(500);
     }
   }
 
@@ -1165,7 +1165,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       while (!workersDone || inflight.length > 0) {
         if (inflight.length > 0) await drainOnce().catch((e) => log(`⚠️ smsWatcherLoop xatosi: ${(e as Error).message}`));
         if (workersDone && inflight.length === 0) break;
-        await sleep(1500);
+        await sleep(500);
       }
     };
 
@@ -1207,12 +1207,12 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       step1Finished = true;
     };
 
-    const STEP2_SLOTS = 4;
+    const STEP2_SLOTS = 8;
     const step2Loop = async () => {
       log(`⚡️ 2-bosqich: ${STEP2_SLOTS} ta parallel oqim (${sims.length} SIM × ${SMS_WINDOW} = ${windowCap()} SMS oyna) ishga tushirildi...`);
       await Promise.all(
         Array.from({ length: STEP2_SLOTS }, async (_, workerIdx) => {
-          if (workerIdx > 0) await sleep(workerIdx * 800);
+          if (workerIdx > 0) await sleep(workerIdx * 300);
           while (await stillRunning(reportId)) {
             const liveCfg = await getMibConfig().catch(() => null);
             if (liveCfg) { cfg.deepDetail = liveCfg.deepDetail; cfg.twoPhase = liveCfg.twoPhase; }
@@ -1229,7 +1229,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
             }
             await drainOnce();
             if (inflight.length >= windowCap()) {
-              await sleep(1500);
+              await sleep(500);
               continue;
             }
             const mode = cfg.twoPhase ? 'detail' : undefined;
