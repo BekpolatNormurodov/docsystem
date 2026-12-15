@@ -15,13 +15,14 @@ interface Waiting { pinfl: string; work: string; at: number; until: number; trie
 interface SimStat { id: string; label: string; phone: string; tagged: boolean; requested: number; ok: number; miss: number; inflight: number; lastReqAt?: number; lastOkAt?: number; benchedUntil?: number; restLvl?: number; timeoutMs?: number; waiting?: Waiting[] }
 interface Monitor {
   active: boolean;
-  run: { startedAt: number; since: number; perSim: boolean; window: number; sims: SimStat[] } | null;
+  run: { startedAt: number; since: number; perSim: boolean; window: number; readySessions?: number; sims: SimStat[] } | null;
   saved: { since: number; sims: Record<string, Pick<SimStat, 'requested' | 'ok' | 'miss' | 'lastReqAt' | 'lastOkAt'>> } | null;
   progress: { total: number; checked: number; pending: number; failed: number; perMin: number; etaMin: number | null };
   phase?: { twoPhase: boolean; pendingNew: number; awaiting: number; oursTotal: number; oursDetailed: number };
   halt: { at: number; reason: string; waiting: boolean; retryAt?: number; attempt?: number } | null;
   proxy?: { total: number; healthy: number; benched: number } | null;
-  sims: { id: string; label: string; phone: string; state: 'pending' | 'on' | 'off'; slot: number | null }[];
+  devices?: { id: string; label: string }[];
+  sims: { id: string; deviceId?: string; label: string; phone: string; state: 'pending' | 'on' | 'off'; slot: number | null }[];
   received: { key: string; count: number; used: number; lastAt: string | null }[];
 }
 type Kind = 'all' | 'sms' | 'ok' | 'err';
@@ -164,15 +165,19 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
   // Taymerlar har soniyada (SMS kutish vaqti, «… oldin»).
   useEffect(() => { if (!open) return; const h = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(h); }, [open]);
 
-  // SIM ro'yxati: ishlayotganlar (+ run statistikasi) — tartib va rang bir xil qolsin.
+  // SIM ro'yxati: ishlayotganlar (+ run statistikasi) — telefon tartibida guruhlanadi.
   const simRows = useMemo(() => {
     const cfg = mon?.sims ?? [];
-    // Jonli run bo'lsa — uning statistikasi (u ham saqlanganidan davom etadi); bo'lmasa — oxirgi saqlangani.
     const stats = new Map<string, Partial<SimStat>>(mon?.run
       ? mon.run.sims.map((s) => [s.id, s])
       : Object.entries(mon?.saved?.sims ?? {}).map(([id, v]) => [id, v]));
-    // Telefondagi slot tartibida (1-slot chapda); slot noma'lumlar oxirida.
-    const ordered = [...cfg].sort((a, b) => (a.slot ?? 9) - (b.slot ?? 9));
+    const devOrder = new Map((mon?.devices ?? []).map((d, idx) => [d.id, idx]));
+    const ordered = [...cfg].sort((a, b) => {
+      const da = devOrder.get(a.deviceId ?? '') ?? 99;
+      const db = devOrder.get(b.deviceId ?? '') ?? 99;
+      if (da !== db) return da - db;
+      return (a.slot ?? 9) - (b.slot ?? 9);
+    });
     return ordered.filter((s) => s.state === 'on' || stats.has(s.id)).map((s, i) => {
       const st = stats.get(s.id);
       const recv = (mon?.received ?? []).filter((r) => r.key === s.id || (s.slot != null && r.key === `slot:${s.slot}`));
@@ -183,6 +188,29 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
       };
     });
   }, [mon]);
+
+  const deviceGroups = useMemo(() => {
+    const devs = mon?.devices ?? [];
+    const byDev = new Map<string, typeof simRows>();
+    for (const s of simRows) {
+      const key = s.deviceId || 'default';
+      const arr = byDev.get(key) ?? [];
+      arr.push(s);
+      byDev.set(key, arr);
+    }
+    const groups: { id: string; label: string; sims: typeof simRows }[] = [];
+    for (const d of devs) {
+      const list = byDev.get(d.id);
+      if (list && list.length > 0) {
+        groups.push({ id: d.id, label: d.label, sims: list });
+        byDev.delete(d.id);
+      }
+    }
+    for (const [id, list] of byDev.entries()) {
+      groups.push({ id, label: id === 'default' ? t('Telefon') : id, sims: list });
+    }
+    return groups;
+  }, [mon?.devices, simRows, t]);
   const unmatched = useMemo(() => {
     const slots = new Set(simRows.map((s) => (s.slot != null ? `slot:${s.slot}` : '')));
     const ids = new Set(simRows.map((s) => s.id));
@@ -270,6 +298,11 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
                   : <><b className="tabular-nums">{run.window}</b> {t('ta SMS bir vaqtda')}</>}
             </span>
           )}
+          {run && typeof run.readySessions === 'number' && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-700 dark:text-sky-300 tabular-nums">
+              {t('Tayyor sessiya')}: <b>{n(run.readySessions)}</b>
+            </span>
+          )}
           {run && <span className="text-xs text-muted">{t('Joriy run')}: {ago(t, run.startedAt)}</span>}
           {mon?.proxy && mon.proxy.total > 0 && (
             <span className={cx('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium tabular-nums',
@@ -326,115 +359,151 @@ export function MibMonitorModal({ reportId, open, onClose, title }: { reportId: 
           <PhaseSteps p={{ total: pr.total, listed: pr.checked, pendingNew: mon.phase.pendingNew, awaiting: mon.phase.awaiting, failed: pr.failed, oursTotal: mon.phase.oursTotal, oursDetailed: mon.phase.oursDetailed, running: !!mon.active }} />
         )}
 
-        {/* ── Telefon: ikkala SIM bitta telefonda — slot tartibida yonma-yon, har SMS uchun jonli taymer ─── */}
-        <div className="overflow-hidden rounded-2xl border border-line bg-surface-2/30">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-4 py-2.5">
-            <span className="grid h-8 w-8 place-items-center rounded-lg bg-brand-500/10 text-brand-600 dark:text-brand-300">
-              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="6" y="2" width="12" height="20" rx="2.5" /><path d="M11 18h2" /></svg>
-            </span>
-            <div className="min-w-0">
-              <div className="text-sm font-semibold">{t('Telefon')} · {n(simRows.length)} SIM</div>
-              <div className="text-[11px] text-muted">{t('Ikkala SIM bitta telefonda — SMS soʻrovlari orasida 2,5 s oraliq, kod faqat oʻz SIMidagi ishga kiritiladi')}</div>
+        {/* ── Telefonlar: har bir telefon alohida karta, ichida o'z SIM kartalari (max 2 SIM) ─── */}
+        <div className="space-y-3">
+          {unmatched.length > 0 && (
+            <div className="flex items-center justify-between rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-700 dark:text-amber-300">
+              <span>{t('SIMga bogʻlanmagan SMS')}: {unmatched.map((r) => `${r.key === '?' ? t('nomaʼlum') : r.key.replace('slot:', 'SIM ')} ${n(r.count)}`).join(' · ')}</span>
             </div>
-            {unmatched.length > 0 && (
-              <span className="ml-auto rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-[11px] text-amber-700 dark:text-amber-300">
-                {t('SIMga bogʻlanmagan SMS')}: {unmatched.map((r) => `${r.key === '?' ? t('nomaʼlum') : r.key.replace('slot:', 'SIM ')} ${n(r.count)}`).join(' · ')}
-              </span>
-            )}
-          </div>
-          {simRows.length === 0 && <div className="px-4 py-8 text-center text-sm text-muted">{t('SIM ulanmagan — Sozlamalardan qoʻshing.')}</div>}
-          <div className={cx('grid divide-line', simRows.length > 1 ? 'md:grid-cols-2 md:divide-x' : '', 'divide-y md:divide-y-0')}>
-            {simRows.map((s) => {
-              const st = s.st;
-              const done = (st?.ok ?? 0) + (st?.miss ?? 0);
-              const okPct = done ? Math.round(((st?.ok ?? 0) / done) * 100) : null;
-              const benched = !!st?.benchedUntil && st.benchedUntil > Date.now();
-              const fresh = st?.lastOkAt && Date.now() - st.lastOkAt < 3 * 60_000;
-              const health = s.state !== 'on' ? 'off' : benched ? 'bench' : fresh ? 'ok' : st?.requested ? 'slow' : 'idle';
-              const waiting = [...(st?.waiting ?? [])].sort((a, b) => a.at - b.at);
-              const tout = st?.timeoutMs ? Math.round(st.timeoutMs / 1000) : null;
+          )}
+          {simRows.length === 0 && (
+            <div className="rounded-2xl border border-line bg-surface-2/30 px-4 py-8 text-center text-sm text-muted">
+              {t('SIM ulanmagan — Sozlamalardan qoʻshing.')}
+            </div>
+          )}
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {deviceGroups.map((g) => {
+              const gReq = g.sims.reduce((a, s) => a + (s.st?.requested ?? 0), 0);
+              const gOk = g.sims.reduce((a, s) => a + (s.st?.ok ?? 0), 0);
+              const gMiss = g.sims.reduce((a, s) => a + (s.st?.miss ?? 0), 0);
+              const gWait = g.sims.reduce((a, s) => a + (s.st?.waiting?.length ?? 0), 0);
+              const gOn = g.sims.filter((s) => s.state === 'on').length;
+              const gCap = gOn * 3;
+              const gDone = gOk + gMiss;
+              const gPct = gDone ? Math.round((gOk / gDone) * 100) : null;
+              const gAnyFresh = g.sims.some((s) => s.state === 'on' && s.st?.lastOkAt && Date.now() - s.st.lastOkAt < 3 * 60_000);
               return (
-                <div key={s.id} className={cx('p-4', simF === s.last4 && 'bg-brand-500/5')}>
-                  {/* sarlavha: slot · nom · raqam · holat */}
-                  <div className="flex items-center gap-3">
-                    <div className={cx('relative grid h-11 w-9 shrink-0 place-items-center rounded-md border text-[11px] font-bold', s.tone)} style={{ clipPath: 'polygon(0 0, 72% 0, 100% 22%, 100% 100%, 0 100%)' }}>
-                      {s.slot ? s.slot : '?'}
-                    </div>
-                    <div className="min-w-0 flex-1">
+                <div key={g.id} className={cx('overflow-hidden rounded-2xl border border-line bg-surface-2/30', g.sims.length > 1 && 'md:col-span-2')}>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-surface/60 px-4 py-2.5">
+                    <span className={cx('grid h-8 w-8 shrink-0 place-items-center rounded-lg', gAnyFresh ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300' : 'bg-brand-500/10 text-brand-600 dark:text-brand-300')}>
+                      <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="6" y="2" width="12" height="20" rx="2.5" /><path d="M11 18h2" /></svg>
+                    </span>
+                    <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="truncate font-semibold">{s.label}</span>
-                        <span className={cx('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium',
-                          health === 'ok' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : health === 'bench' ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300' : health === 'slow' ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'bg-surface-2 text-muted')}>
-                          <span className={cx('h-1.5 w-1.5 rounded-full', health === 'ok' ? 'bg-emerald-500' : health === 'bench' ? 'bg-rose-500' : health === 'slow' ? 'bg-amber-500' : 'bg-slate-400')} />
-                          {health === 'ok' ? t('ishlayapti') : health === 'bench' ? `${t('dam')} ${fmtDur(Math.max(0, Math.round((st!.benchedUntil! - Date.now()) / 1000)))}` : health === 'slow' ? t('sekin') : health === 'off' ? t('oʻchiq') : t('kutmoqda')}
+                        <span className="truncate text-sm font-semibold">{g.label}</span>
+                        <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-[10px] font-medium text-muted tabular-nums">
+                          {g.sims.length} SIM{gCap > 0 ? ` · ${gWait}/${gCap} SMS` : ''}
                         </span>
                       </div>
-                      <div className="text-xs tabular-nums text-muted">…{s.last4} · {s.slot ? `${s.slot}-slot` : t('slot nomaʼlum')}{tout ? ` · ${t('kutish')} ${fmtDur(tout)}` : ''}</div>
                     </div>
-                    <button onClick={() => setSimF((v) => (v === s.last4 ? '' : s.last4))} className={cx('shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-medium', simF === s.last4 ? 'border-brand-500 bg-brand-500 text-white' : 'border-line text-muted hover:text-fg')}>
-                      {simF === s.last4 ? t('Filtr ✓') : t('Loglar')}
-                    </button>
-                  </div>
-
-                  {/* raqamlar */}
-                  <div className="mt-3 grid grid-cols-4 gap-2 text-center">
-                    {[
-                      [n(st?.requested ?? 0), t('soʻraldi'), ''],
-                      [n(st?.ok ?? 0), t('keldi'), 'text-emerald-600 dark:text-emerald-300'],
-                      [n(st?.miss ?? 0), t('kelmadi'), st?.miss ? 'text-rose-600 dark:text-rose-300' : 'text-muted'],
-                      [okPct == null ? '—' : `${okPct}%`, t('aniqlik'), okPct == null ? 'text-muted' : okPct >= 85 ? 'text-emerald-600 dark:text-emerald-300' : okPct >= 60 ? 'text-amber-600 dark:text-amber-300' : 'text-rose-600 dark:text-rose-300'],
-                    ].map(([v, l, c]) => (
-                      <div key={l} className="rounded-lg border border-line bg-surface py-1.5">
-                        <div className={cx('text-base font-semibold tabular-nums', c)}>{v}</div>
-                        <div className="text-[10px] text-muted">{l}</div>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* kutilayotgan SMS — har biri uchun taymer */}
-                  <div className="mt-3">
-                    <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted">
-                      <span>{t('Kutilayotgan SMS')} <b className="tabular-nums text-fg">{waiting.length}</b>/3</span>
-                      <span className="tabular-nums">{t('oxirgi kod')}: {ago(t, st?.lastOkAt)}</span>
+                    <div className="ml-auto flex flex-wrap items-center gap-2 text-[11px] text-muted tabular-nums">
+                      <span><b className="text-fg">{n(gReq)}</b> {t('soʻraldi')}</span>
+                      <span>·</span>
+                      <span className="text-emerald-600 dark:text-emerald-300"><b>{n(gOk)}</b> {t('keldi')}</span>
+                      {gPct != null && (
+                        <span className={cx('rounded-full px-1.5 py-0.5 text-[10px] font-semibold',
+                          gPct >= 85 ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : gPct >= 60 ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'bg-rose-500/10 text-rose-700 dark:text-rose-300')}>
+                          {gPct}%
+                        </span>
+                      )}
                     </div>
-                    <div className="space-y-1.5">
-                      {waiting.length === 0 && <div className="rounded-lg border border-dashed border-line px-3 py-2.5 text-center text-[11px] text-muted">{state === 'run' ? t('Hozir SMS kutilmayapti') : '—'}</div>}
-                      {waiting.map((w) => {
-                        const el = Math.max(0, (Date.now() - w.at) / 1000);
-                        const lim = Math.max(1, (w.until - w.at) / 1000);
-                        const frac = Math.min(1, el / lim);
-                        return (
-                          <div key={`${w.pinfl}-${w.work}`} className="rounded-lg border border-line bg-surface px-2.5 py-1.5">
-                            <div className="flex items-center gap-2 text-[11px]">
-                              <span className="font-mono tabular-nums text-fg">{w.pinfl}</span>
-                              <span className="truncate font-mono text-muted">{w.work}</span>
-                              {w.tries > 0 && <span className="rounded bg-amber-500/10 px-1 text-[10px] text-amber-700 dark:text-amber-300">{w.tries}/3</span>}
-                              <span className={cx('ml-auto font-mono font-semibold tabular-nums', frac > 0.8 ? 'text-rose-600 dark:text-rose-300' : frac > 0.5 ? 'text-amber-600 dark:text-amber-300' : 'text-fg')}>{fmtDur(Math.round(el))}</span>
-                              <span className="font-mono tabular-nums text-muted">/ {fmtDur(Math.round(lim))}</span>
+                  </div>
+                  <div className={cx('grid divide-line', g.sims.length > 1 ? 'md:grid-cols-2 md:divide-x' : '', 'divide-y md:divide-y-0')}>
+                    {g.sims.map((s) => {
+                      const st = s.st;
+                      const done = (st?.ok ?? 0) + (st?.miss ?? 0);
+                      const okPct = done ? Math.round(((st?.ok ?? 0) / done) * 100) : null;
+                      const benched = !!st?.benchedUntil && st.benchedUntil > Date.now();
+                      const fresh = st?.lastOkAt && Date.now() - st.lastOkAt < 3 * 60_000;
+                      const health = s.state !== 'on' ? 'off' : benched ? 'bench' : fresh ? 'ok' : st?.requested ? 'slow' : 'idle';
+                      const waiting = [...(st?.waiting ?? [])].sort((a, b) => a.at - b.at);
+                      const tout = st?.timeoutMs ? Math.round(st.timeoutMs / 1000) : null;
+                      return (
+                        <div key={s.id} className={cx('p-3.5', simF === s.last4 && 'bg-brand-500/5')}>
+                          {/* sarlavha: slot · nom · raqam · holat */}
+                          <div className="flex items-center gap-2.5">
+                            <div className={cx('relative grid h-10 w-8 shrink-0 place-items-center rounded-md border text-[11px] font-bold', s.tone)} style={{ clipPath: 'polygon(0 0, 72% 0, 100% 22%, 100% 100%, 0 100%)' }}>
+                              {s.slot ? s.slot : '?'}
                             </div>
-                            <div className="mt-1 h-1 overflow-hidden rounded-full bg-surface-2">
-                              <div className={cx('h-full rounded-full transition-[width] duration-1000 ease-linear', frac > 0.8 ? 'bg-rose-500' : frac > 0.5 ? 'bg-amber-500' : 'bg-emerald-500')} style={{ width: `${frac * 100}%` }} />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <span className="truncate font-semibold">{s.label}</span>
+                                <span className={cx('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium',
+                                  health === 'ok' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : health === 'bench' ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300' : health === 'slow' ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'bg-surface-2 text-muted')}>
+                                  <span className={cx('h-1.5 w-1.5 rounded-full', health === 'ok' ? 'bg-emerald-500' : health === 'bench' ? 'bg-rose-500' : health === 'slow' ? 'bg-amber-500' : 'bg-slate-400')} />
+                                  {health === 'ok' ? t('ishlayapti') : health === 'bench' ? `${t('dam')} ${fmtDur(Math.max(0, Math.round((st!.benchedUntil! - Date.now()) / 1000)))}` : health === 'slow' ? t('sekin') : health === 'off' ? t('oʻchiq') : t('kutmoqda')}
+                                </span>
+                              </div>
+                              <div className="text-[11px] tabular-nums text-muted">…{s.last4} · {s.slot ? `${s.slot}-slot` : t('slot nomaʼlum')}{tout ? ` · ${t('kutish')} ${fmtDur(tout)}` : ''}</div>
+                            </div>
+                            <button onClick={() => setSimF((v) => (v === s.last4 ? '' : s.last4))} className={cx('shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-medium', simF === s.last4 ? 'border-brand-500 bg-brand-500 text-white' : 'border-line text-muted hover:text-fg')}>
+                              {simF === s.last4 ? t('Filtr ✓') : t('Loglar')}
+                            </button>
+                          </div>
+
+                          {/* raqamlar */}
+                          <div className="mt-2.5 grid grid-cols-4 gap-1.5 text-center">
+                            {[
+                              [n(st?.requested ?? 0), t('soʻraldi'), ''],
+                              [n(st?.ok ?? 0), t('keldi'), 'text-emerald-600 dark:text-emerald-300'],
+                              [n(st?.miss ?? 0), t('kelmadi'), st?.miss ? 'text-rose-600 dark:text-rose-300' : 'text-muted'],
+                              [okPct == null ? '—' : `${okPct}%`, t('aniqlik'), okPct == null ? 'text-muted' : okPct >= 85 ? 'text-emerald-600 dark:text-emerald-300' : okPct >= 60 ? 'text-amber-600 dark:text-amber-300' : 'text-rose-600 dark:text-rose-300'],
+                            ].map(([v, l, c]) => (
+                              <div key={l} className="rounded-lg border border-line bg-surface py-1">
+                                <div className={cx('text-sm font-semibold tabular-nums', c)}>{v}</div>
+                                <div className="text-[10px] text-muted">{l}</div>
+                              </div>
+                            ))}
+                          </div>
+
+                          {/* kutilayotgan SMS — har biri uchun taymer */}
+                          <div className="mt-2.5">
+                            <div className="mb-1 flex items-center justify-between text-[11px] text-muted">
+                              <span>{t('Kutilayotgan SMS')} <b className="tabular-nums text-fg">{waiting.length}</b>/3</span>
+                              <span className="tabular-nums">{t('oxirgi kod')}: {ago(t, st?.lastOkAt)}</span>
+                            </div>
+                            <div className="space-y-1">
+                              {waiting.length === 0 && <div className="rounded-lg border border-dashed border-line px-3 py-2 text-center text-[11px] text-muted">{state === 'run' ? t('Hozir SMS kutilmayapti') : '—'}</div>}
+                              {waiting.map((w) => {
+                                const el = Math.max(0, (Date.now() - w.at) / 1000);
+                                const lim = Math.max(1, (w.until - w.at) / 1000);
+                                const frac = Math.min(1, el / lim);
+                                return (
+                                  <div key={`${w.pinfl}-${w.work}`} className="rounded-lg border border-line bg-surface px-2.5 py-1.5">
+                                    <div className="flex items-center gap-2 text-[11px]">
+                                      <span className="font-mono tabular-nums text-fg">{w.pinfl}</span>
+                                      <span className="truncate font-mono text-muted">{w.work}</span>
+                                      {w.tries > 0 && <span className="rounded bg-amber-500/10 px-1 text-[10px] text-amber-700 dark:text-amber-300">{w.tries}/3</span>}
+                                      <span className={cx('ml-auto font-mono font-semibold tabular-nums', frac > 0.8 ? 'text-rose-600 dark:text-rose-300' : frac > 0.5 ? 'text-amber-600 dark:text-amber-300' : 'text-fg')}>{fmtDur(Math.round(el))}</span>
+                                      <span className="font-mono tabular-nums text-muted">/ {fmtDur(Math.round(lim))}</span>
+                                    </div>
+                                    <div className="mt-1 h-1 overflow-hidden rounded-full bg-surface-2">
+                                      <div className={cx('h-full rounded-full transition-[width] duration-1000 ease-linear', frac > 0.8 ? 'bg-rose-500' : frac > 0.5 ? 'bg-amber-500' : 'bg-emerald-500')} style={{ width: `${frac * 100}%` }} />
+                                    </div>
+                                  </div>
+                                );
+                              })}
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
-                  </div>
 
-                  <div className="mt-2.5 flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-[11px] text-muted">
-                    <span>{t('60 daq ichida kelgan SMS')}: <b className="tabular-nums text-fg">{n(s.recv)}</b>{s.recvAt ? ` · ${ago(t, s.recvAt)}` : ''}</span>
-                    {statSince && <span className="tabular-nums">{t('hisob')}: {new Date(statSince).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} {t('dan')}</span>}
+                          <div className="mt-2 flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-[11px] text-muted">
+                            <span>{t('60 daq ichida kelgan SMS')}: <b className="tabular-nums text-fg">{n(s.recv)}</b>{s.recvAt ? ` · ${ago(t, s.recvAt)}` : ''}</span>
+                            {statSince && <span className="tabular-nums">{t('hisob')}: {new Date(statSince).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} {t('dan')}</span>}
+                          </div>
+                          {benched && (
+                            <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+                              <div className="flex items-center justify-between gap-2">
+                                <b>{t('Dam olmoqda — SMS kelmay qoldi')}</b>
+                                <span className="font-mono font-semibold tabular-nums">{fmtDur(Math.max(0, Math.round((st!.benchedUntil! - Date.now()) / 1000)))}</span>
+                              </div>
+                              <div className="mt-0.5 opacity-80">{t('Yangi SMS boshqa SIMga soʻralyapti. Dam tugagach sinov SMS ketadi.')}</div>
+                            </div>
+                          )}
+                          {s.state !== 'on' && <div className="mt-2 rounded-lg bg-surface-2 px-2.5 py-1.5 text-[11px] text-muted">{t('Bu SIM oʻchirilgan — unga SMS soʻralmaydi')}</div>}
+                        </div>
+                      );
+                    })}
                   </div>
-                  {benched && (
-                    <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-800 dark:text-amber-200">
-                      <div className="flex items-center justify-between gap-2">
-                        <b>{t('Dam olmoqda — SMS kelmay qoldi')}</b>
-                        <span className="font-mono font-semibold tabular-nums">{fmtDur(Math.max(0, Math.round((st!.benchedUntil! - Date.now()) / 1000)))}</span>
-                      </div>
-                      <div className="mt-0.5 opacity-80">{t('Yangi SMS boshqa SIMga soʻralyapti. Dam tugagach bitta sinov SMS — kod kelsa toʻliq qaytadi.')}{st?.restLvl ? ` · ${st.restLvl}-${t('bosqich')} (1 → 3 → 5 → 10 ${t('daq')})` : ''}</div>
-                    </div>
-                  )}
-                  {s.state !== 'on' && <div className="mt-2 rounded-lg bg-surface-2 px-2.5 py-1.5 text-[11px] text-muted">{t('Bu SIM oʻchirilgan — unga SMS soʻralmaydi')}</div>}
                 </div>
               );
             })}

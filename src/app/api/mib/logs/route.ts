@@ -68,7 +68,8 @@ export async function GET(req: NextRequest) {
       phase: { twoPhase: cfg.twoPhase && cfg.deepDetail, pendingNew, awaiting, oursTotal, oursDetailed },
       halt: runtime.halt,
       proxy: runtime.proxy,
-      sims: cfg.sims.map((x) => ({ id: x.id, label: x.label, phone: x.phone, state: x.state, slot: x.slot ?? null })),
+      devices: cfg.devices.map((d) => ({ id: d.id, label: d.label })),
+      sims: cfg.sims.map((x) => ({ id: x.id, deviceId: x.deviceId, label: x.label, phone: x.phone, state: x.state, slot: x.slot ?? null })),
       received: [...recv.values()],
     },
   });
