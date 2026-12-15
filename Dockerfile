@@ -42,7 +42,7 @@ ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 # (next, prisma CLI, typescript). The `playwright` npm package is a devDependency too, but with the
 # skip flag above it installs WITHOUT any browser binary — web never launches chromium, exactly right.
 COPY package.json package-lock.json ./
-RUN NODE_OPTIONS="--dns-result-order=ipv4first" npm ci --include=dev --fetch-retries=5 --fetch-retry-mintimeout=2000 --fetch-retry-maxtimeout=15000
+RUN npm ci --include=dev
 
 COPY prisma ./prisma
 RUN npx prisma generate
