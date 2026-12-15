@@ -73,7 +73,7 @@ export const getMibHalt = (reportId: number): MibHalt | null => LAST_HALT.get(re
 // ajratilyaptimi (har SIMga alohida oyna) yoki umumiy poolda; `window` — bir vaqtda «uchishdagi» SMS soni.
 export interface MibSimWaiting { pinfl: string; work: string; at: number; until: number; tries: number }
 export interface MibSimStat { id: string; label: string; phone: string; tagged: boolean; requested: number; ok: number; miss: number; inflight: number; lastReqAt?: number; lastOkAt?: number; benchedUntil?: number; restLvl?: number; slot?: number | null; timeoutMs?: number; waiting?: MibSimWaiting[] }
-export interface MibRunInfo { startedAt: number; since: number; perSim: boolean; window: number; sims: MibSimStat[] }
+export interface MibRunInfo { startedAt: number; since: number; perSim: boolean; window: number; readySessions?: number; sims: MibSimStat[] }
 // SIM statistikasi HISOBOT bo'yicha jamlanib saqlanadi (Setting `mib.simstat.<id>`): STOP/GO, deploy yoki
 // restartdan keyin nolga tushmaydi — monitor butun hisobot davomidagi raqamlarni ko'rsatadi.
 type SavedSimStat = Pick<MibSimStat, 'requested' | 'ok' | 'miss' | 'lastReqAt' | 'lastOkAt'>;
@@ -423,6 +423,32 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   const simPending = new Map<string, number>();
   const simLoad = (id: string) =>
     inflight.reduce((n, it) => n + (it.simId === id ? 1 : 0), 0) + (simPending.get(id) ?? 0);
+  const hasFreeSimSlot = (): boolean => usableSims().some((s) => simLoad(s.id) < SMS_WINDOW);
+  // Monitoring captchasi oldindan yechilib, SIM sloti bo'shashini 0ms kutishda poylab turgan tayyor sessiyalar
+  let readyPreSolved = 0;
+  const slotWaiters: Array<() => void> = [];
+  const notifySlotAvailable = (maxWake = 1): void => {
+    let n = 0;
+    while (n < maxWake && slotWaiters.length > 0) {
+      const wake = slotWaiters.shift()!;
+      wake();
+      n++;
+    }
+  };
+  const waitForSimSlot = (timeoutMs = 1000): Promise<void> =>
+    new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        const idx = slotWaiters.indexOf(finish);
+        if (idx >= 0) slotWaiters.splice(idx, 1);
+        resolve();
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      slotWaiters.push(finish);
+    });
   // Keyingi SMS qaysi SIMga so'raladi: eng kam yuklangani (qat'iy < SMS_WINDOW). null → hammasi 3/3 band.
   function pickSim(): ActiveSim | null {
     const u = usableSims();
@@ -449,7 +475,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       st.waiting = inflight.filter((it) => it.simId === x.id).map((it) => ({ pinfl: it.pinfl, work: it.workNumber, at: it.requestedAt, until: it.requestedAt + simTimeout(x.id), tries: it.tries }));
     }
     const active = new Set(sims.map((x) => x.id));
-    RUN_INFO.set(reportId, { startedAt: runStartedAt, since, perSim: perSimMode(), window: windowCap(), sims: [...simStat.values()].filter((x) => active.has(x.id)) });
+    RUN_INFO.set(reportId, { startedAt: runStartedAt, since, perSim: perSimMode(), window: windowCap(), readySessions: readyPreSolved, sims: [...simStat.values()].filter((x) => active.has(x.id)) });
     writeRuntimeSnapshot(reportId);
     void persistStat();
   };
@@ -582,6 +608,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
               if (!inflight.includes(it)) continue;
               if (await attemptCode(it, row)) {
                 inflight.splice(inflight.indexOf(it), 1);
+                notifySlotAvailable(1);
                 const lat = simLat.get(it.simId) ?? []; lat.push(Date.now() - it.requestedAt); if (lat.length > 30) lat.shift(); simLat.set(it.simId, lat);
                 await finishCase(it, true);
                 progressed = true;
@@ -594,6 +621,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
             const dead = inflight.find((it) => it.tries >= MAX_CODE_TRIES || now > it.requestedAt + simTimeout(it.simId));
             if (!dead) break;
             inflight.splice(inflight.indexOf(dead), 1);
+            notifySlotAvailable(1);
             await finishCase(dead, false);
             progressed = true;
           }
@@ -659,6 +687,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       log(`${item.pinfl} · ${item.workNumber} ✓ kod${simTag}`);
       if ((simRestLvl.get(item.simId) ?? 0) > 0) {
         simRestLvl.set(item.simId, 0); simBench.delete(item.simId);
+        notifySlotAvailable(SMS_WINDOW);
         const sm = sims.find((x) => x.id === item.simId);
         if (sm) log(`▶ ${simName(sm)} — SMS yana kelyapti, toʻliq ishga qaytdi`);
       }
@@ -1082,31 +1111,37 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         let sim: ActiveSim | null = null;
         let simReserved = false;
         let markerId = 0;
-        const releaseReserved = () => {
+        const releaseReserved = (notify = true) => {
           if (sim && simReserved) {
             simPending.set(sim.id, Math.max(0, (simPending.get(sim.id) ?? 1) - 1));
             simReserved = false;
+            if (notify) notifySlotAvailable(1);
           }
         };
         const acquireSlot = async () => {
           sim = null;
-          while (!sim) {
-            if (!(await stillRunning(reportId))) throw new Error('Toʻxtatildi');
-            if (pinflEngine.needsSessionRefresh(13 * 60_000, 999)) {
-              throw new Error('Wicket sessiya muddati (15 daq) yaqinlashdi — yangi sessiyada qayta uriniladi');
+          readyPreSolved += 1;
+          publish();
+          try {
+            while (!sim) {
+              if (!(await stillRunning(reportId))) throw new Error('Toʻxtatildi');
+              if (pinflEngine.needsSessionRefresh(13 * 60_000, 999)) {
+                throw new Error('Wicket sessiya muddati (15 daq) yaqinlashdi — yangi sessiyada qayta uriniladi');
+              }
+              sim = pickSim();
+              if (!sim) {
+                await waitForSimSlot(1000);
+              }
             }
-            sim = pickSim();
-            if (!sim) {
-              if (inflight.length > 0) await waitOneSlot();
-              else await sleep(300);
-            }
+            simPending.set(sim.id, (simPending.get(sim.id) ?? 0) + 1);
+            simReserved = true;
+          } finally {
+            readyPreSolved = Math.max(0, readyPreSolved - 1);
           }
-          simPending.set(sim.id, (simPending.get(sim.id) ?? 0) + 1);
-          simReserved = true;
           const gap = lastSmsReqAt + SMS_GAP_MS - Date.now();
           if (gap > 0) await sleep(gap);
           markerId = await maxSmsId();
-          return { phone: sim.phone, onFailed: releaseReserved };
+          return { phone: sim.phone, onFailed: () => releaseReserved(true) };
         };
 
         let sms: Awaited<ReturnType<typeof pinflEngine.prepareAndRequestSms>> | null = null;
@@ -1131,7 +1166,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
               verifyFormAction: sms.verifyFormAction, markerId, simId: chosenSim.id, requestedAt: Date.now(),
               tried: new Set(), tries: 0, engine: pinflEngine,
             });
-            releaseReserved();
+            releaseReserved(false);
             { const st = stat(chosenSim); st.requested += 1; st.lastReqAt = Date.now(); }
             publish();
             log(`${client.pinfl} · ${it.workNumber} → SMS${sims.length > 1 ? ` · ${simName(chosenSim)}` : ''}`);
@@ -1252,6 +1287,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
             const freshSims = await getActiveSims().catch(() => null);
             if (freshSims && freshSims.length > 0 && simSig(freshSims) !== simSig(sims)) {
               sims = freshSims;
+              notifySlotAvailable(SMS_WINDOW * sims.length);
               log(`SIM: ${sims.map(simName).join(', ')} · parallel ${windowCap()} SMS`);
               publish();
             }
@@ -1261,11 +1297,11 @@ export async function runMibReportJob(jobId: number): Promise<void> {
               continue;
             }
             await drainOnce();
-            // Faol workerlar sonini 3 * SIM oynasiga nisbatan moslab ushlaymiz (max 30 ta worker),
-            // shunda Step-1 captcha oldindan yechib qo'yiladi va SIM sloti bo'shashi bilan 0 kutishda SMS ketadi.
-            const activeTarget = Math.min(STEP2_SLOTS, Math.max(windowCap(), sims.length * SMS_WINDOW));
-            if (workerIdx >= activeTarget && inflight.length >= windowCap()) {
-              await sleep(500);
+            // Tayyor (captcha yechilgan) sessiyalar buferi: har doim kamida readyTarget ta sessiya
+            // SMS yuborishga 0ms kutishda shay tursin (30 tagacha parallel Step-2 worker bilan).
+            const readyTarget = Math.min(STEP2_SLOTS - 2, Math.max(12, sims.length * SMS_WINDOW));
+            if (readyPreSolved >= readyTarget && !hasFreeSimSlot()) {
+              await sleep(300);
               continue;
             }
             const mode = cfg.twoPhase ? 'detail' : undefined;
