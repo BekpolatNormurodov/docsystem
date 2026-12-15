@@ -49,7 +49,7 @@ const SIM_TIMEOUT_MAX_MS = 6 * 60_000;
 // jim — raqamga SMS cheklovi). Shu SIMga so'ralgan SMS odatdagidan ancha uzoq kelmasa — unga YANGI so'rov
 // yuborilmaydi (dam): 1 → 3 → 5 → 10 daqiqa, ishlar boshqa SIMga o'tadi; kutayotgan ishlari kutishda qoladi.
 // Dam tugagach bitta so'rov bilan sinaladi; kod kelsa — to'liq qaytadi va bosqich nolga tushadi.
-const SIM_REST_STEPS_MIN = [1, 3, 5, 10];
+const SIM_REST_STEPS_SEC = [5, 60, 180, 300, 600];
 const SIM_COOLDOWN_MS = 10 * 60_000;
 // Pooldagi bitta kodni bitta ishга sinash cheklovi (3-urinish limitidan oshmaslik uchun).
 const MAX_CODE_TRIES = 3;
@@ -615,11 +615,12 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       const stallAfter = Math.min(90_000, Math.max(30_000, med * 3));
       const lastOk = stat(x).lastOkAt ?? 0;
       if (now - oldest < stallAfter || lastOk > oldest) continue;
-      const lvl = Math.min(SIM_REST_STEPS_MIN.length, (simRestLvl.get(x.id) ?? 0) + 1);
-      const mins = SIM_REST_STEPS_MIN[lvl - 1]!;
+      const lvl = Math.min(SIM_REST_STEPS_SEC.length, (simRestLvl.get(x.id) ?? 0) + 1);
+      const secs = SIM_REST_STEPS_SEC[lvl - 1]!;
       simRestLvl.set(x.id, lvl); simRestFrom.set(x.id, oldest);
-      simBench.set(x.id, now + mins * 60_000);
-      log(`⏸ ${simName(x)} — ${Math.round((now - oldest) / 1000)} s dan beri SMS kelmayapti · ${mins} daq dam (ishlar ${sims.filter((y) => y.id !== x.id).map(simName).join(', ')} ga)`);
+      simBench.set(x.id, now + secs * 1000);
+      const durLabel = secs < 60 ? `${secs} s` : `${secs / 60} daq`;
+      log(`⏸ ${simName(x)} — ${Math.round((now - oldest) / 1000)} s dan beri SMS kelmayapti · ${durLabel} dam (ishlar ${sims.filter((y) => y.id !== x.id).map(simName).join(', ')} ga)`);
     }
   }
 
@@ -1185,6 +1186,8 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       while (await stillRunning(reportId)) {
         const liveCfg = await getMibConfig().catch(() => null);
         if (liveCfg) { cfg.deepDetail = liveCfg.deepDetail; cfg.twoPhase = liveCfg.twoPhase; }
+        const freshSims = await getActiveSims().catch(() => null);
+        if (freshSims && freshSims.length > 0) sims = freshSims;
         if (!(cfg.deepDetail && sims.length > 0)) {
           if (step1Finished) break;
           await sleep(3000);
