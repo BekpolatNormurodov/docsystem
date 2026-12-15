@@ -1301,7 +1301,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       step1Finished = true;
     };
 
-    const STEP2_SLOTS = 30;
+    const STEP2_SLOTS = 35;
     const step2Loop = async () => {
       log(`⚡️ 2-bosqich: ${STEP2_SLOTS} ta parallel oqim (${sims.length} SIM × ${SMS_WINDOW} = ${windowCap()} SMS oyna) ishga tushirildi...`);
       await Promise.all(
@@ -1323,9 +1323,9 @@ export async function runMibReportJob(jobId: number): Promise<void> {
               continue;
             }
             await drainOnce();
-            // Tayyor (captcha yechilgan) sessiyalar buferi: har doim kamida readyTarget ta sessiya
-            // SMS yuborishga 0ms kutishda shay tursin (30 tagacha parallel Step-2 worker bilan).
-            const readyTarget = Math.min(STEP2_SLOTS - 2, Math.max(12, sims.length * SMS_WINDOW));
+            // Tayyor (captcha yechilgan) sessiyalar buferi: 120% × (SIM × 3), min 15, max 25 ta sessiya
+            // har doim SMS yuborishga 0ms kutishda shay tursin (15 daq TTL ichida, FIFO tartibda).
+            const readyTarget = Math.min(25, Math.max(15, Math.ceil(sims.length * SMS_WINDOW * 1.2)));
             if (readyPreSolved >= readyTarget && !hasFreeSimSlot()) {
               await sleep(300);
               continue;
