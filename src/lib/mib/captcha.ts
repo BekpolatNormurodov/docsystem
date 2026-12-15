@@ -2,6 +2,7 @@ import { createWorker, Worker } from 'tesseract.js';
 import path from 'path';
 import os from 'os';
 import zlib from 'zlib';
+import { VisionCaptchaSolver } from './captcha_vision';
 
 const LANG_PATH = path.join(process.cwd(), 'data');
 
@@ -136,6 +137,7 @@ export function preprocessMibCaptchaToBmp(buf: Buffer, threshold = 175, scale = 
 export class CaptchaSolver {
   private worker: Worker | null = null;
   private ready = false;
+  private vision = process.env.ANTHROPIC_API_KEY ? new VisionCaptchaSolver() : null;
 
   async init(): Promise<void> {
     if (this.ready && this.worker) return;
@@ -333,9 +335,22 @@ export class CaptchaSolver {
     return null;
   }
 
+  async terminate(): Promise<void> {
+    if (this.worker) {
+      await this.worker.terminate().catch(() => {});
+      this.worker = null;
+      this.ready = false;
+    }
+  }
+
   async solve(imageBuffer: Buffer): Promise<string | null> {
+    if (!imageBuffer || imageBuffer.length === 0) return null;
+    if (this.vision) {
+      const visionAns = await this.vision.solve(imageBuffer);
+      if (visionAns !== null) return visionAns;
+    }
     if (!this.ready) await this.init();
-    if (!this.worker || !imageBuffer || imageBuffer.length === 0) return null;
+    if (!this.worker) return null;
     const isPng = imageBuffer.length >= 4 && imageBuffer[0] === 0x89 && imageBuffer[1] === 0x50 && imageBuffer[2] === 0x4E && imageBuffer[3] === 0x47;
     const isBmp = imageBuffer.length >= 2 && imageBuffer[0] === 0x42 && imageBuffer[1] === 0x4D;
     const isJpg = imageBuffer.length >= 3 && imageBuffer[0] === 0xFF && imageBuffer[1] === 0xD8 && imageBuffer[2] === 0xFF;

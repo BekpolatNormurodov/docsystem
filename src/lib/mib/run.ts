@@ -796,7 +796,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
 
   // 1-bosqich uchun qayta ishlatiladigan (warm) sessiyalar puli: har PINFLda noldan TLS + initSession + close
   // qilish o'rniga har slot o'z sticky proxy + JSESSIONID + /sc ECDH kalitini 35 so'rov / 15 daqiqagacha saqlaydi.
-  const STEP1_SLOTS = 16;
+  const STEP1_SLOTS = 10;
   const step1Pool: { engine: MibEngine | null }[] = Array.from({ length: STEP1_SLOTS }, () => ({ engine: null }));
 
   async function prepareSlotDebtPage(slotIdx: number): Promise<{ engine: MibEngine; debtPageHtml: string }> {
