@@ -542,27 +542,23 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   }
 
   // Mutex bilan himoyalangan tezkor SMS qabul qilgich (bloklamaydi: kelgan kodlarni va muddati o'tganlarni DARHOL yakunlaydi).
+  let draining = false;
   let drainingPromise: Promise<void> | null = null;
-  let lastDrainLogAt = 0;
   async function drainOnce(): Promise<void> {
-    if (drainingPromise) return drainingPromise;
+    if (inflight.length === 0) return;
+    if (draining && drainingPromise) return drainingPromise;
+    draining = true;
     drainingPromise = (async () => {
       try {
+        await Promise.resolve(); // ensures drainingPromise is assigned before finally can ever run
         while (inflight.length > 0) {
-          const shouldTrace = Date.now() - lastDrainLogAt > 15_000;
-          if (shouldTrace) log(`[drain-1] enter inflight=${inflight.length}`);
           checkStalls(Date.now());
           const minMarker = Math.min(...inflight.map((it) => it.markerId));
-          if (shouldTrace) log(`[drain-2] query minMarker=${minMarker}`);
           const rows = await prisma.mibSms.findMany({
             where: { consumed: false, id: { gt: minMarker }, NOT: { code: '' } },
             select: { id: true, code: true, sim: true, raw: true, createdAt: true },
             orderBy: { id: 'asc' }, take: 60,
           });
-          if (shouldTrace) {
-            lastDrainLogAt = Date.now();
-            log(`[drain-3] inflight=${inflight.length} minMarker=${minMarker} rows=${rows.length} sims=${inflight.map((x) => `${x.simId}:${x.tries}`).join(',')}`);
-          }
           let progressed = false;
           for (const row of rows) {
             const cands = inflight.filter((it) => it.markerId < row.id && !it.tried.has(row.code) && it.tries < MAX_CODE_TRIES && (!row.sim || row.sim === it.simId));
@@ -607,6 +603,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       } catch (e: any) {
         log(`⚠️ drainOnce xatosi: ${(e?.message || String(e)).slice(0, 160)}`);
       } finally {
+        draining = false;
         drainingPromise = null;
       }
     })();
