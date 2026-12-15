@@ -15,6 +15,8 @@ const REDIRECTS = [301, 302, 303, 307, 308];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // mib.uz captchasi uchun max optimal urinishlar soni 5 ga oshirildi (har bir urinishda yangi Captcha CID va toza Wicket session kelsa, muvaffaqiyat ehtimoli 99.8%).
 const CAPTCHA_ATTEMPTS = 5;
+// Qidiruv natijasi sahifalari uchun chegara (10 ijro/sahifa → 300 ijro).
+const MAX_RESULT_PAGES = 30;
 
 function saveMibCaptchaAudit(imgBuffer: Buffer, label: string) {
   try {
@@ -324,12 +326,6 @@ export class MibEngine {
     return { jsessionid: this.jsessionid, homeHtml };
   }
 
-  nextResultPageUrl(html: string, currentUrl: string): string | null {
-    const match = html.match(/location\.href=(?:&#039;|['"])([^'"&#;]+)(?:&#039;|['"])/i);
-    if (!match) return null;
-    return new URL(match[1]!, currentUrl).href;
-  }
-
   async getDebtSearchPage(homeHtml?: string): Promise<string> {
     let currentHomeHtml = homeHtml;
     if (!currentHomeHtml) {
@@ -557,7 +553,41 @@ export class MibEngine {
         const cleanResultPath = new URL(resultPath, `${this.baseUrl}/${baseUrl}`).href;
         const resultRes = await this.request(cleanResultPath);
         const resultHtml = await resultRes.text();
-        return this.parseStep10Results(resultHtml, cleanResultPath, pinfl);
+        const first = this.parseStep10Results(resultHtml, cleanResultPath, pinfl);
+        // Natija SAHIFALANGAN (10 ta ijro/sahifa). «Go to next page» havolasi bo'yicha oxirgi sahifagacha yuramiz.
+        const seen = new Set((first.cases ?? []).map((c) => c.workNumber));
+        const visited = new Set([cleanResultPath]);
+        let pageHtml = resultHtml, pageUrl = cleanResultPath;
+        for (let pg = 2; pg <= MAX_RESULT_PAGES; pg++) {
+          const next = this.nextResultPageUrl(pageHtml, pageUrl);
+          if (!next || visited.has(next)) break;
+          visited.add(next);
+          try {
+            let r = await this.request(next, { headers: { Referer: pageUrl } });
+            let url = next;
+            for (let hop = 0; hop < 5 && REDIRECTS.includes(r.status); hop++) {
+              const loc = r.headers.get('location');
+              if (!loc) break;
+              url = new URL(loc, url).href;
+              r = await this.request(url, { headers: { Referer: pageUrl } });
+            }
+            pageHtml = await r.text();
+            pageUrl = url;
+          } catch (e) {
+            this.log(`${pinfl} · ${pg}-sahifa yuklanmadi: ${(e as Error).message}`);
+            break;
+          }
+          const more = this.parseStep10Results(pageHtml, pageUrl, pinfl).cases ?? [];
+          if (!more.length) break;
+          for (const c of more) {
+            if (!seen.has(c.workNumber)) {
+              seen.add(c.workNumber);
+              first.cases!.push(c);
+            }
+          }
+        }
+        if (visited.size > 1) this.log(`${pinfl} · ${visited.size} sahifa, ${first.cases!.length} ijro`);
+        return first;
       }
       if (/қарздорлик[\s\S]{0,40}аниқланмади|qarzdorlik[\s\S]{0,40}aniqlanmadi/i.test(ajaxXml)) {
         this.log(`${httpHead} ✅ qabul qilindi (qarzdorlik yoʻq)`);
@@ -612,6 +642,14 @@ export class MibEngine {
     }
     this.log(`${pinfl} ✗ captcha ${CAPTCHA_ATTEMPTS} urinishda yechilmadi`);
     return { success: false, message: `Captcha ${CAPTCHA_ATTEMPTS} marta urinishda ham yechilmadi` };
+  }
+
+  /** Qidiruv natijasidagi «Go to next page» manzili (oxirgi sahifada — null). */
+  nextResultPageUrl(html: string, currentUrl: string): string | null {
+    const li = html.match(/<li[^>]*title="Go to next page"[^>]*>/i)?.[0];
+    if (!li) return null;
+    const href = decodeEntities(li).match(/location\.href\s*=\s*['"]([^'"]+)['"]/i)?.[1];
+    return href ? new URL(href, currentUrl).href : null;
   }
 
   parseStep10Results(html: string, resultPath: string, pinfl: string): Step10Result {
