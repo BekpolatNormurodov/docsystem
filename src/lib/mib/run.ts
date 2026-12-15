@@ -587,7 +587,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
             orderBy: { id: 'asc' }, take: 60,
           });
           let progressed = false;
-          for (const row of rows) {
+          const processSmsRow = async (row: (typeof rows)[number]): Promise<boolean> => {
             const cands = inflight.filter((it) => it.markerId < row.id && !it.tried.has(row.code) && it.tries < MAX_CODE_TRIES && (!row.sim || row.sim === it.simId));
             if (cands.length === 0) {
               const lm = row.sim ? simLastMiss.get(row.sim) : undefined;
@@ -601,20 +601,46 @@ export async function runMibReportJob(jobId: number): Promise<void> {
                   if (sm) log(`⏸ ${simName(sm)} — SMS kech kelyapti, kutish ${Math.round(simTimeout(sm.id) / 60_000)} daq`);
                 }
               }
-              continue;
+              return false;
             }
             const order = [...cands.filter((c) => c.tries < MAX_CODE_TRIES - 1), ...cands.filter((c) => c.tries >= MAX_CODE_TRIES - 1)];
             for (const it of order) {
               if (!inflight.includes(it)) continue;
               if (await attemptCode(it, row)) {
-                inflight.splice(inflight.indexOf(it), 1);
+                const idx = inflight.indexOf(it);
+                if (idx >= 0) inflight.splice(idx, 1);
                 notifySlotAvailable(1);
                 const lat = simLat.get(it.simId) ?? []; lat.push(Date.now() - it.requestedAt); if (lat.length > 30) lat.shift(); simLat.set(it.simId, lat);
                 await finishCase(it, true);
-                progressed = true;
-                break;
+                return true;
               }
             }
+            return false;
+          };
+          // Har bir SIMning kelgan SMS kodlarini PARALLEL tekshiramiz — bitta SIMning 2s HTTP javobi
+          // boshqa SIMlardagi tayyor kodlarni va 19 ta pre-solved sessiyani kutdirib qo'ymaydi!
+          const bySim = new Map<string, typeof rows>();
+          const untaggedRows: typeof rows = [];
+          for (const row of rows) {
+            if (row.sim) {
+              const arr = bySim.get(row.sim) ?? [];
+              arr.push(row);
+              bySim.set(row.sim, arr);
+            } else {
+              untaggedRows.push(row);
+            }
+          }
+          if (bySim.size > 0) {
+            await Promise.all(
+              [...bySim.values()].map(async (simRows) => {
+                for (const row of simRows) {
+                  if (await processSmsRow(row)) progressed = true;
+                }
+              }),
+            );
+          }
+          for (const row of untaggedRows) {
+            if (await processSmsRow(row)) progressed = true;
           }
           const now = Date.now();
           for (;;) {
