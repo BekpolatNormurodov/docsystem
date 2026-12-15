@@ -486,7 +486,10 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       const step19Url = await item.engine.submitSmsCode(item.verifyFormAction, row.code);
       const d = await item.engine.fetchExecutionDetails(step19Url);
       const valid = !!(d && d.executor && d.executor.name && d.executor.name !== 'Nomaʼlum');
-      if (!valid) return false;
+      if (!valid) {
+        log(`${item.pinfl} · ${item.workNumber} ⚠️ Step19 detal boʻsh (kod=${row.code}, sim=${row.sim ?? 'null'}, exec=${d?.executor?.name ?? 'null'}, len=${item.engine.lastDetailHtml?.length ?? 0})`);
+        return false;
+      }
       await prisma.mibSms.update({ where: { id: row.id }, data: { consumed: true } }).catch(() => {});
       if (Date.now() - lastSampleAt > 10 * 60_000 && item.engine.lastDetailHtml) {
         lastSampleAt = Date.now();
@@ -1141,7 +1144,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
 
     const smsWatcherLoop = async () => {
       while (!workersDone || inflight.length > 0) {
-        if (inflight.length > 0) await drainOnce().catch(() => {});
+        if (inflight.length > 0) await drainOnce().catch((e) => log(`⚠️ smsWatcherLoop xatosi: ${(e as Error).message}`));
         if (workersDone && inflight.length === 0) break;
         await sleep(1500);
       }
