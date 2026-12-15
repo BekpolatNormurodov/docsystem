@@ -1338,14 +1338,14 @@ export async function runMibReportJob(jobId: number): Promise<void> {
             }
             await drainOnce();
             // Tayyor (captcha yechilgan) sessiyalar buferi: 120% × (SIM × 3), min 15, max 25 ta.
-            // Smart Boost: tayyor sessiya < 5 ga tushsa har 3s da +10 tadan worker (max 50) avtomatik ulanadi;
+            // Smart Boost: tayyor sessiya < 10 ga tushsa har 3s da +10 tadan worker (max 50) avtomatik ulanadi;
             // bufer to'lgach 15s da asta-sekin 30 ga qaytadi.
             const readyTarget = Math.min(25, Math.max(15, Math.ceil(sims.length * SMS_WINDOW * 1.2)));
             const nowTs = Date.now();
-            if (readyPreSolved < 5 && activeStep2Cap < STEP2_MAX_SLOTS && nowTs - lastBoostAt >= 3000) {
+            if (readyPreSolved < 10 && activeStep2Cap < STEP2_MAX_SLOTS && nowTs - lastBoostAt >= 3000) {
               activeStep2Cap = Math.min(STEP2_MAX_SLOTS, activeStep2Cap + 10);
               lastBoostAt = nowTs;
-              log(`⚡️ Smart Boost: tayyor sessiya ${readyPreSolved} (<5) → Step-2 workerlar ${activeStep2Cap} taga oshirildi`);
+              log(`⚡️ Smart Boost: tayyor sessiya ${readyPreSolved} (<10) → Step-2 workerlar ${activeStep2Cap} taga oshirildi`);
             } else if (readyPreSolved >= readyTarget && activeStep2Cap > STEP2_BASE_SLOTS && nowTs - lastBoostAt >= 15_000) {
               activeStep2Cap = Math.max(STEP2_BASE_SLOTS, activeStep2Cap - 10);
               lastBoostAt = nowTs;
