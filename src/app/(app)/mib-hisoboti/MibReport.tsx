@@ -14,10 +14,11 @@ interface Report {
   total: number; autoRun: boolean; runJobId: number | null;
 }
 interface ListReport extends Report { statusCounts: Record<string, number> }
-interface SimRow { id: string; phone: string; label: string; state: 'pending' | 'on' | 'off'; webhookUrl: string; smsCount: number; lastSmsAt: string | null }
+interface DeviceRow { id: string; label: string; webhookUrl: string; addedAt: string }
+interface SimRow { id: string; phone: string; label: string; state: 'pending' | 'on' | 'off'; deviceId: string; slot?: number; webhookUrl: string; smsCount: number; lastSmsAt: string | null }
 interface MibConfig {
-  phone: string; sims: SimRow[]; untagged: { smsCount: number; lastSmsAt: string | null };
-  baseUrl: string; intervalSec: number; webhookUrl: string; deepDetail: boolean; twoPhase?: boolean; maxSims: number; error?: string;
+  phone: string; devices?: DeviceRow[]; sims: SimRow[]; untagged: { smsCount: number; lastSmsAt: string | null };
+  baseUrl: string; intervalSec: number; webhookUrl: string; deepDetail: boolean; twoPhase?: boolean; maxSims: number; maxDevices?: number; maxSimsPerDevice?: number; error?: string;
 }
 // Avtomatordagi bilan bir xil: har SIMga bir vaqtda shuncha SMS «uchishda» (src/lib/mib/run.ts SMS_WINDOW).
 const SMS_PER_SIM = 3;
@@ -230,9 +231,9 @@ function ConfigCard() {
   const [interval, setIntervalS] = useState('60');
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState('');
-  // yangi SIM
-  const [phone9, setPhone9] = useState(''); // national 9 digits
-  const [label, setLabel] = useState('');
+  // yangi Telefon / SIM
+  const [devLabel, setDevLabel] = useState('');
+  const [simDraft, setSimDraft] = useState<Record<string, { phone9: string; label: string; slot: 1 | 2 }>>({});
   const [simErr, setSimErr] = useState('');
   const [busy, setBusy] = useState('');
 
@@ -266,12 +267,24 @@ function ConfigCard() {
     setCfg((c) => c ? { ...c, twoPhase: next } : c);
     await act('two', { twoPhase: next });
   };
-  const addSim = async (e: React.FormEvent) => {
+  const addDevice = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (phone9.length !== 9) { setSimErr(t('Telefon raqami 9 ta raqamdan iborat boʻlishi kerak')); return; }
-    if (await act('add', { addSim: { phone: `998${phone9}`, label } })) { setPhone9(''); setLabel(''); }
+    if (await act('add-dev', { addDevice: { label: devLabel } })) setDevLabel('');
+  };
+  const removeDevice = async (dev: DeviceRow) => {
+    const yes = await confirm({ title: t('Telefonni oʻchirish'), description: `${dev.label} ${t('va undagi barcha SIMlar oʻchiriladi.')}`, confirmLabel: t('Oʻchirish'), danger: true });
+    if (yes) await act(`rm-dev-${dev.id}`, { removeDevice: dev.id });
+  };
+  const addSimForDevice = async (e: React.FormEvent, devId: string, defaultSlot: 1 | 2) => {
+    e.preventDefault();
+    const d = simDraft[devId] ?? { phone9: '', label: '', slot: defaultSlot };
+    if (d.phone9.length !== 9) { setSimErr(t('Telefon raqami 9 ta raqamdan iborat boʻlishi kerak')); return; }
+    if (await act(`add-${devId}`, { addSim: { phone: `998${d.phone9}`, label: d.label, deviceId: devId, slot: d.slot } })) {
+      setSimDraft((prev) => ({ ...prev, [devId]: { phone9: '', label: '', slot: d.slot === 1 ? 2 : 1 } }));
+    }
   };
   const setSimState = (sim: SimRow, state: 'on' | 'off') => act(`st-${sim.id}`, { updateSim: { id: sim.id, state } });
+  const setSimSlot = (sim: SimRow, slot: 1 | 2) => act(`sl-${sim.id}`, { updateSim: { id: sim.id, slot } });
   const removeSim = async (sim: SimRow) => {
     const yes = await confirm({ title: t('SIMni oʻchirish'), description: `${sim.label} · ${fmtPhone(sim.phone)} ${t('roʻyxatdan olib tashlanadi — unga SMS soʻralmaydi.')}`, confirmLabel: t('Oʻchirish'), danger: true });
     if (yes) await act(`rm-${sim.id}`, { removeSim: sim.id });
@@ -313,83 +326,130 @@ function ConfigCard() {
     <div className="card p-4">
       <div className="mb-3 flex items-center gap-2 text-sm font-semibold"><Ico.settings size={16} className="text-brand-600 dark:text-brand-400" /> {t('Sozlamalar')}</div>
 
-      {/* ── SIM kartalar: SMS-OTP shu raqamlarga so'raladi. Bir nechta bo'lsa so'rovlar taqsimlanadi. ── */}
-      <div className="rounded-xl border border-line">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
-          <div className="text-sm font-medium">{t('SIM kartalar (SMS keladigan raqamlar)')}</div>
-          <div className="text-xs text-muted">
-            {onSims.length === 0
-              ? <span className="text-rose-600 dark:text-rose-300">{t('ishlayotgan SIM yoʻq — chuqur detal olinmaydi')}</span>
-              : <><b className="tabular-nums text-fg">{onSims.length}</b> {t('ta SIM ishlayapti')} · {t('bir vaqtda')} <b className="tabular-nums text-fg">{parallel}</b> {t('ta SMS')}</>}
+      {/* ── Telefonlar va SIM kartalar: har telefonda max 2 SIM = 6 ta parallel SMS ── */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line px-3 py-2.5">
+          <div>
+            <div className="text-sm font-medium">{t('Telefonlar va SIM kartalar')}</div>
+            <div className="text-xs text-muted">
+              {onSims.length === 0
+                ? <span className="text-rose-600 dark:text-rose-300">{t('ishlayotgan SIM yoʻq — chuqur detal olinmaydi')}</span>
+                : <><b className="tabular-nums text-fg">{(cfg?.devices ?? []).length}</b> {t('ta telefon')} · <b className="tabular-nums text-fg">{onSims.length}</b> {t('ta SIM faol')} · {t('bir vaqtda')} <b className="tabular-nums text-fg">{onSims.length * SMS_PER_SIM}</b> {t('ta SMS')}</>}
+            </div>
           </div>
+          <form onSubmit={addDevice} className="flex items-center gap-2">
+            <input className="field-input w-[160px] py-1.5 text-xs" maxLength={30} value={devLabel} onChange={(e) => setDevLabel(e.target.value)} placeholder={`Telefon ${(cfg?.devices?.length ?? 0) + 1}`} />
+            <button type="submit" className="btn-ghost shrink-0 px-3 py-1.5 text-xs" disabled={busy === 'add-dev' || (cfg?.devices?.length ?? 0) >= (cfg?.maxDevices ?? 6)}>
+              {busy === 'add-dev' ? <Spinner size={14} /> : <Ico.add size={14} />} {t('Telefon qoʻshish')}
+            </button>
+          </form>
         </div>
 
-        {sims.length === 0 && <p className="px-3 py-4 text-sm text-muted">{t('Hali SIM qoʻshilmagan. Pastda raqamni kiriting.')}</p>}
-        {sims.map((sim) => {
-          const stBusy = busy === `st-${sim.id}`;
+        {(cfg?.devices ?? []).length === 0 && (
+          <p className="rounded-xl border border-line px-3 py-4 text-sm text-muted">{t('Hali telefon qoʻshilmagan. Yuqoridan «Telefon qoʻshish» tugmasini bosing (har telefonga 2 tagacha SIM ulanadi).')}</p>
+        )}
+
+        {(cfg?.devices ?? []).map((dev) => {
+          const devSims = sims.filter((s) => s.deviceId === dev.id);
+          const activeInDev = devSims.filter((s) => s.state === 'on').length;
+          const usedSlots = new Set(devSims.map((s) => s.slot));
+          const freeSlot: 1 | 2 = !usedSlots.has(1) ? 1 : 2;
+          const draft = simDraft[dev.id] ?? { phone9: '', label: '', slot: freeSlot };
           return (
-            <div key={sim.id} className="space-y-2 border-b border-line px-3 py-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-surface-2 text-xs font-semibold text-muted">{sim.id.replace(/^s/, '')}</span>
-                <div className="min-w-0">
-                  <div className="text-sm font-medium tabular-nums">{fmtPhone(sim.phone)} <span className="font-normal text-muted">· {sim.label}</span></div>
-                  <div className="text-[11px] text-muted">
-                    {sim.lastSmsAt ? <>{t('oxirgi SMS')}: {dt(sim.lastSmsAt)} · {n(sim.smsCount)} {t('ta')}</> : t('shu manzilga hali SMS kelmagan')}
+            <div key={dev.id} className="rounded-xl border border-line">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-2/40 px-3 py-2">
+                <div className="flex items-center gap-2">
+                  <span className="grid h-7 w-7 place-items-center rounded-lg bg-brand-500/15 text-xs font-bold text-brand-600 dark:text-brand-300">{dev.id.toUpperCase()}</span>
+                  <div>
+                    <div className="text-sm font-semibold">{dev.label}</div>
+                    <div className="text-[11px] text-muted">{devSims.length}/2 SIM · {activeInDev * SMS_PER_SIM} {t('ta parallel SMS (smart)')}</div>
                   </div>
                 </div>
-                <div className="ml-auto flex flex-wrap items-center gap-2">
-                  {sim.state === 'on' && <span className="badge border-emerald-500/30 text-emerald-600 dark:text-emerald-300">{t('ishlayapti')}</span>}
-                  {sim.state === 'off' && <span className="badge border-line text-muted">{t('oʻchirilgan')}</span>}
-                  {sim.state === 'pending' && <span className="badge border-amber-500/30 text-amber-600 dark:text-amber-300">{t('tasdiqlanmagan')}</span>}
-                  {sim.state === 'pending' ? (
-                    <button className="btn-ghost px-2.5 py-1 text-xs" disabled={stBusy} onClick={() => setSimState(sim, 'on')} title={t('Test SMS’ni kutmasdan qoʻlda yoqish')}>
-                      {stBusy ? <Spinner size={13} /> : <Ico.check size={13} />} {t('Yoqish')}
-                    </button>
-                  ) : (
-                    <button role="switch" aria-checked={sim.state === 'on'} aria-label={t('SIMni yoqish/oʻchirish')} disabled={stBusy} onClick={() => setSimState(sim, sim.state === 'on' ? 'off' : 'on')}
-                      className={cx('relative h-6 w-11 shrink-0 rounded-full transition-colors', sim.state === 'on' ? 'bg-brand-500' : 'bg-slate-300 dark:bg-slate-600')}>
-                      <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all', sim.state === 'on' ? 'left-[22px]' : 'left-0.5')} />
-                    </button>
-                  )}
-                  <button className="grid h-7 w-7 place-items-center rounded-lg text-muted hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-300" onClick={() => removeSim(sim)} title={t('Oʻchirish')} aria-label={t('Oʻchirish')}>
-                    <Ico.trash size={14} />
-                  </button>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 rounded-lg bg-surface-2 px-2.5 py-1.5">
-                <span className="shrink-0 text-[11px] text-muted">{t('Shu telefon forwarderi manzili:')}</span>
-                <code className="min-w-0 flex-1 truncate text-xs">{sim.webhookUrl}</code>
-                <button className="btn-ghost shrink-0 px-2 py-0.5 text-xs" onClick={() => copy(sim.id, sim.webhookUrl)}>
-                  {copied === sim.id ? <Ico.check size={13} /> : <Ico.files size={13} />} {copied === sim.id ? t('Nusxa olindi') : t('Nusxa')}
+                <button className="grid h-7 w-7 place-items-center rounded-lg text-muted hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-300" onClick={() => removeDevice(dev)} title={t('Telefonni oʻchirish')}>
+                  <Ico.trash size={14} />
                 </button>
               </div>
-              {sim.state === 'pending' && (
-                <p className="text-[11px] text-amber-600 dark:text-amber-300">
-                  {t('Bu raqamga hali SMS soʻralmaydi. Telefon forwarderiga yuqoridagi manzilni qoʻyib «SMS ni tekshirish» bosing va shu SIMga test SMS yuboring — kelishi bilan oʻzi yoqiladi.')}
-                </p>
+
+              {/* Telefon uchun BITTA umumiy SMS forwarder webhook manzili */}
+              <div className="flex items-center gap-2 border-b border-line bg-surface-2/20 px-3 py-2">
+                <span className="shrink-0 text-[11px] text-muted">{t('Forwarder webhook:')}</span>
+                <code className="min-w-0 flex-1 truncate text-xs">{dev.webhookUrl}</code>
+                <button className="btn-ghost shrink-0 px-2 py-0.5 text-xs" onClick={() => copy(dev.id, dev.webhookUrl)}>
+                  {copied === dev.id ? <Ico.check size={13} /> : <Ico.files size={13} />} {copied === dev.id ? t('Nusxa olindi') : t('Nusxa')}
+                </button>
+              </div>
+
+              {devSims.map((sim) => {
+                const stBusy = busy === `st-${sim.id}`;
+                return (
+                  <div key={sim.id} className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setSimSlot(sim, sim.slot === 1 ? 2 : 1)}
+                      title={t('SIM slotini almashtirish (SIM 1 / SIM 2)')}
+                      className="rounded-lg border border-line bg-surface-2 px-2 py-1 text-[11px] font-semibold text-fg hover:border-brand-500"
+                    >
+                      SIM {sim.slot ?? '?'}
+                    </button>
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium tabular-nums">{fmtPhone(sim.phone)} <span className="font-normal text-muted">· {sim.label}</span></div>
+                      <div className="text-[11px] text-muted">
+                        {sim.lastSmsAt ? <>{t('oxirgi SMS')}: {dt(sim.lastSmsAt)} · {n(sim.smsCount)} {t('ta')}</> : t('hali SMS kelmagan')}
+                      </div>
+                    </div>
+                    <div className="ml-auto flex flex-wrap items-center gap-2">
+                      {sim.state === 'on' && <span className="badge border-emerald-500/30 text-emerald-600 dark:text-emerald-300">{t('ishlayapti')}</span>}
+                      {sim.state === 'off' && <span className="badge border-line text-muted">{t('oʻchirilgan')}</span>}
+                      {sim.state === 'pending' && <span className="badge border-amber-500/30 text-amber-600 dark:text-amber-300">{t('tasdiqlanmagan')}</span>}
+                      {sim.state === 'pending' ? (
+                        <button className="btn-ghost px-2.5 py-1 text-xs" disabled={stBusy} onClick={() => setSimState(sim, 'on')}>
+                          {stBusy ? <Spinner size={13} /> : <Ico.check size={13} />} {t('Yoqish')}
+                        </button>
+                      ) : (
+                        <button role="switch" aria-checked={sim.state === 'on'} aria-label={t('SIMni yoqish/oʻchirish')} disabled={stBusy} onClick={() => setSimState(sim, sim.state === 'on' ? 'off' : 'on')}
+                          className={cx('relative h-6 w-11 shrink-0 rounded-full transition-colors', sim.state === 'on' ? 'bg-brand-500' : 'bg-slate-300 dark:bg-slate-600')}>
+                          <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all', sim.state === 'on' ? 'left-[22px]' : 'left-0.5')} />
+                        </button>
+                      )}
+                      <button className="grid h-7 w-7 place-items-center rounded-lg text-muted hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-300" onClick={() => removeSim(sim)} title={t('Oʻchirish')}>
+                        <Ico.trash size={14} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {devSims.length < (cfg?.maxSimsPerDevice ?? 2) && (
+                <form onSubmit={(e) => addSimForDevice(e, dev.id, freeSlot)} className="flex flex-wrap items-end gap-2 px-3 py-2.5">
+                  <label className="w-[82px]">
+                    <span className="field-label">{t('Slot')}</span>
+                    <select className="field-input py-2 text-xs" value={draft.slot} onChange={(e) => setSimDraft((p) => ({ ...p, [dev.id]: { ...draft, slot: Number(e.target.value) as 1 | 2 } }))}>
+                      <option value={1}>SIM 1</option>
+                      <option value={2}>SIM 2</option>
+                    </select>
+                  </label>
+                  <label className="min-w-[180px] flex-1">
+                    <span className="field-label">{t('SIM raqami')}</span>
+                    <div className="flex items-center rounded-xl border border-[var(--field-line)] bg-[var(--field)] pl-3">
+                      <span className="select-none pr-1.5 text-xs font-medium tabular-nums text-muted">+998</span>
+                      <input className="w-full bg-transparent py-2 pr-3 text-sm tabular-nums tracking-[0.12em] text-fg outline-none" inputMode="numeric" maxLength={9} placeholder="901234567"
+                        value={draft.phone9} onChange={(e) => { setSimDraft((p) => ({ ...p, [dev.id]: { ...draft, phone9: e.target.value.replace(/\D/g, '').slice(0, 9) } })); setSimErr(''); }} />
+                    </div>
+                  </label>
+                  <label className="w-[130px]">
+                    <span className="field-label">{t('Nomi')}</span>
+                    <input className="field-input py-2 text-xs" maxLength={30} value={draft.label} onChange={(e) => setSimDraft((p) => ({ ...p, [dev.id]: { ...draft, label: e.target.value } }))} placeholder={`SIM ${draft.slot}`} />
+                  </label>
+                  <button type="submit" className="btn-ghost shrink-0 py-2 text-xs" disabled={busy === `add-${dev.id}` || draft.phone9.length !== 9}>
+                    {busy === `add-${dev.id}` ? <Spinner size={14} /> : <Ico.add size={14} />} {t('SIM qoʻshish')}
+                  </button>
+                </form>
               )}
             </div>
           );
         })}
 
-        <form onSubmit={addSim} className="flex flex-wrap items-end gap-2 px-3 py-2.5">
-          <label className="min-w-[200px] flex-1">
-            <span className="field-label">{t('Yangi SIM raqami')}</span>
-            <div className="flex items-center rounded-xl border border-[var(--field-line)] bg-[var(--field)] pl-3.5 transition focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-500/25">
-              <span className="select-none pr-2 text-sm font-medium tabular-nums text-muted">+998</span>
-              <input className="w-full bg-transparent py-2.5 pr-3.5 text-sm tabular-nums tracking-[0.15em] text-fg outline-none placeholder:tracking-normal placeholder:text-muted/60" inputMode="numeric" maxLength={9} placeholder="901234567"
-                value={phone9} onChange={(e) => { setPhone9(e.target.value.replace(/\D/g, '').slice(0, 9)); setSimErr(''); }} />
-            </div>
-          </label>
-          <label className="w-[150px]">
-            <span className="field-label">{t('Nomi (ixtiyoriy)')}</span>
-            <input className="field-input" maxLength={30} value={label} onChange={(e) => setLabel(e.target.value)} placeholder={`SIM ${sims.length + 1}`} />
-          </label>
-          <button type="submit" className="btn-ghost shrink-0" disabled={busy === 'add' || phone9.length !== 9 || sims.length >= (cfg?.maxSims ?? 6)}>
-            {busy === 'add' ? <Spinner size={16} /> : <Ico.add size={16} />} {t('SIM qoʻshish')}
-          </button>
-        </form>
-        {simErr && <p className="px-3 pb-2.5 text-sm font-medium text-rose-600 dark:text-rose-300">{simErr}</p>}
+        {simErr && <p className="px-1 text-sm font-medium text-rose-600 dark:text-rose-300">{simErr}</p>}
       </div>
 
       {/* Tezlik izohi: SIMlar soni tezlikni faqat kodlar ajratilganda oshiradi. */}

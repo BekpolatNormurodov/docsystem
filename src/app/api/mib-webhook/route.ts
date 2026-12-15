@@ -74,9 +74,11 @@ export async function POST(req: NextRequest) {
   // kelgani shundan aniqlanadi (avtomator o'sha raqamga so'ralgan ishga sinaydi — kodlar aralashmaydi).
   // `?sim=` bo'lmasa (bitta telefonda 2 SIM — forwarder bitta manzilga yuboradi) matndagi «SIM N» slotidan
   // aniqlanadi; slot hali o'rganilmagan bo'lsa belgisiz qoladi (avtomator umumiy pooldan sinaydi).
-  const sim = cleanSimId(req.nextUrl.searchParams.get('sim')) ?? await simIdForSlot(parseSimSlot(rawBody)).catch(() => null);
+  const deviceId = cleanSimId(req.nextUrl.searchParams.get('device'));
+  const sim = cleanSimId(req.nextUrl.searchParams.get('sim'))
+    ?? await simIdForSlot(parseSimSlot(rawBody), deviceId).catch(() => null);
   await prisma.mibSms.create({ data: { code: code || '', raw: rawBody.slice(0, 1000), source: ua.includes('Mozilla') ? 'web-test' : 'forwarder', sim } });
-  return NextResponse.json({ success: true, received: true, extractedCode: code, sim });
+  return NextResponse.json({ success: true, received: true, extractedCode: code, sim, device: deviceId });
 }
 
 // GET ?code=1234 — qo'lda test; oddiy GET — health.

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAccess } from '@/lib/auth';
-import { getMibConfig, setMibConfig, addSim, updateSim, removeSim, MIN_INTERVAL_SEC, MAX_SIMS } from '@/lib/mib/config';
+import { getMibConfig, setMibConfig, addDevice, removeDevice, addSim, updateSim, removeSim, MIN_INTERVAL_SEC, MAX_SIMS, MAX_DEVICES, MAX_SIMS_PER_DEVICE } from '@/lib/mib/config';
 import { getT } from '@/lib/i18n/server';
 
 export const runtime = 'nodejs';
@@ -18,6 +18,10 @@ async function payload() {
   const webhookUrl = `${base}/api/mib-webhook`;
   const stats = await prisma.mibSms.groupBy({ by: ['sim'], _count: { _all: true }, _max: { createdAt: true } }).catch(() => []);
   const bySim = new Map(stats.map((r) => [r.sim, r]));
+  const devices = cfg.devices.map((d) => ({
+    ...d,
+    webhookUrl: `${webhookUrl}?device=${d.id}`,
+  }));
   const sims = cfg.sims.map((x) => ({
     ...x,
     webhookUrl: `${webhookUrl}?sim=${x.id}`,
@@ -26,7 +30,7 @@ async function payload() {
   }));
   // Belgisiz (eski `?sim=`siz manzilga kelgan) SMS — forwarder hali umumiy manzilda ekanini ko'rsatadi.
   const untagged = { smsCount: bySim.get(null)?._count._all ?? 0, lastSmsAt: bySim.get(null)?._max.createdAt ?? null };
-  return { ...cfg, sims, untagged, webhookUrl, minIntervalSec: MIN_INTERVAL_SEC, maxSims: MAX_SIMS };
+  return { ...cfg, devices, sims, untagged, webhookUrl, minIntervalSec: MIN_INTERVAL_SEC, maxSims: MAX_SIMS, maxDevices: MAX_DEVICES, maxSimsPerDevice: MAX_SIMS_PER_DEVICE };
 }
 
 // GET — current MIB config + the webhook URLs to paste into the Android SMS forwarders.
@@ -49,14 +53,31 @@ export async function POST(req: NextRequest) {
   const t = getT();
   const body = await req.json().catch(() => ({}));
 
+  if (body?.addDevice) {
+    const res = await addDevice(typeof body.addDevice.label === 'string' ? body.addDevice.label : undefined);
+    if (!res.ok) return NextResponse.json({ error: t(res.error) }, { status: 400 });
+    return NextResponse.json(await payload());
+  }
+  if (body?.removeDevice) {
+    const ok = await removeDevice(String(body.removeDevice));
+    if (!ok) return NextResponse.json({ error: t('Telefon topilmadi') }, { status: 404 });
+    return NextResponse.json(await payload());
+  }
   if (body?.addSim) {
-    const res = await addSim(String(body.addSim.phone ?? ''), typeof body.addSim.label === 'string' ? body.addSim.label : undefined);
+    const slot = body.addSim.slot === 1 || body.addSim.slot === 2 ? Number(body.addSim.slot) : undefined;
+    const res = await addSim(
+      String(body.addSim.phone ?? ''),
+      typeof body.addSim.label === 'string' ? body.addSim.label : undefined,
+      typeof body.addSim.deviceId === 'string' ? body.addSim.deviceId : undefined,
+      slot,
+    );
     if (!res.ok) return NextResponse.json({ error: t(res.error) }, { status: 400 });
     return NextResponse.json(await payload());
   }
   if (body?.updateSim?.id) {
     const state = body.updateSim.state === 'on' || body.updateSim.state === 'off' ? body.updateSim.state : undefined;
-    const ok = await updateSim(String(body.updateSim.id), { state, label: typeof body.updateSim.label === 'string' ? body.updateSim.label : undefined });
+    const slot = body.updateSim.slot === 1 || body.updateSim.slot === 2 ? Number(body.updateSim.slot) : undefined;
+    const ok = await updateSim(String(body.updateSim.id), { state, label: typeof body.updateSim.label === 'string' ? body.updateSim.label : undefined, slot });
     if (!ok) return NextResponse.json({ error: t('SIM topilmadi') }, { status: 404 });
     return NextResponse.json(await payload());
   }
