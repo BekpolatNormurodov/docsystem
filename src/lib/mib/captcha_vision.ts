@@ -31,7 +31,7 @@ export class VisionCaptchaSolver {
           },
           body: JSON.stringify({
             model: this.model,
-            max_tokens: 64,
+            max_tokens: 512,
             messages: [
               {
                 role: 'user',
