@@ -543,6 +543,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
 
   // Mutex bilan himoyalangan tezkor SMS qabul qilgich (bloklamaydi: kelgan kodlarni va muddati o'tganlarni DARHOL yakunlaydi).
   let drainingPromise: Promise<void> | null = null;
+  let lastDrainLogAt = 0;
   async function drainOnce(): Promise<void> {
     if (drainingPromise) return drainingPromise;
     drainingPromise = (async () => {
@@ -555,6 +556,10 @@ export async function runMibReportJob(jobId: number): Promise<void> {
             select: { id: true, code: true, sim: true, raw: true, createdAt: true },
             orderBy: { id: 'asc' }, take: 60,
           });
+          if (Date.now() - lastDrainLogAt > 15_000) {
+            lastDrainLogAt = Date.now();
+            log(`[drain] inflight=${inflight.length} minMarker=${minMarker} rows=${rows.length} sims=${inflight.map((x) => `${x.simId}:${x.tries}`).join(',')}`);
+          }
           let progressed = false;
           for (const row of rows) {
             const cands = inflight.filter((it) => it.markerId < row.id && !it.tried.has(row.code) && it.tries < MAX_CODE_TRIES && (!row.sim || row.sim === it.simId));
@@ -1154,6 +1159,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     let workersDone = false;
 
     const smsWatcherLoop = async () => {
+      log(`[sms] smsWatcherLoop ishga tushdi`);
       while (!workersDone || inflight.length > 0) {
         if (inflight.length > 0) await drainOnce().catch((e) => log(`⚠️ smsWatcherLoop xatosi: ${(e as Error).message}`));
         if (workersDone && inflight.length === 0) break;
