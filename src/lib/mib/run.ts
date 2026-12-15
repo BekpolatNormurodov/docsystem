@@ -1082,6 +1082,10 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         let sim: ActiveSim | null = null;
         while (!sim) {
           if (!(await stillRunning(reportId))) return false;
+          // Wicket sessiyasi ~10 daqiqada eskiradi — 8.5 daqiqadan oshib ketsa eskirgan sessiyaga SMS so'ramaymiz
+          if (pinflEngine.needsSessionRefresh(8.5 * 60_000, 999)) {
+            throw new Error('Wicket sessiya muddati (10 daq) yaqinlashdi — yangi sessiyada qayta uriniladi');
+          }
           sim = pickSim();
           if (!sim) {
             if (inflight.length > 0) await waitOneSlot();
@@ -1141,7 +1145,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
         clientEngines.delete(client.id);
         remaining.delete(client.id); smsBad.delete(client.id); cliAttempt.delete(client.id); cliMeta.delete(client.id);
         const currentAttempts = (client.attempts ?? 0) + 1;
-        const isTransient = /WAF|proxy|timeout|socket|network|fetch failed|UND_ERR|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|aborted|401|429|403|502|503/i.test(msg);
+        const isTransient = /WAF|proxy|timeout|socket|network|fetch failed|UND_ERR|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|aborted|401|429|403|502|503|sessiya muddati/i.test(msg);
         const keepPending = isTransient && currentAttempts < 4;
         const hasStep1List = !!client.checkedAt;
         await prisma.mibClient.update({
