@@ -421,17 +421,20 @@ export async function runMibReportJob(jobId: number): Promise<void> {
     const u = new Set(usableSims().map((x) => x.id));
     return SMS_WINDOW * u.size + inflight.filter((it) => !u.has(it.simId)).length;
   };
-  const simLoad = (id: string) => inflight.reduce((n, it) => n + (it.simId === id ? 1 : 0), 0);
-  // Keyingi SMS qaysi SIMga so'raladi: eng kam yuklangani (teng bo'lsa navbat bilan). null → hammasi band.
+  // Har SIMga yuborilayotgan (hali inflight'ga tushmagan) so'rovlar rezervi — parallel Step-2 oqimlari
+  // bitta SIMga 3/3 dan ortiq (masalan 5/3) yubormasligi uchun qat'iy hisob.
+  const simPending = new Map<string, number>();
+  const simLoad = (id: string) =>
+    inflight.reduce((n, it) => n + (it.simId === id ? 1 : 0), 0) + (simPending.get(id) ?? 0);
+  // Keyingi SMS qaysi SIMga so'raladi: eng kam yuklangani (qat'iy < SMS_WINDOW). null → hammasi 3/3 band.
   function pickSim(): ActiveSim | null {
     const u = usableSims();
     if (u.length === 0) return null;
-    const per = perSimMode();
     let best: ActiveSim | null = null, bestLoad = Infinity;
     for (let i = 0; i < u.length; i++) {
       const cand = u[(simRr + i) % u.length]!;
       const load = simLoad(cand.id);
-      if (per && load >= SMS_WINDOW) continue;
+      if (load >= SMS_WINDOW) continue;
       if (load < bestLoad) { best = cand; bestLoad = load; }
     }
     if (best) simRr = (u.indexOf(best) + 1) % u.length;
@@ -1081,23 +1084,42 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       remaining.set(client.id, ourItems.length);
 
       for (const it of ourItems) {
-        while (inflight.length >= windowCap()) await waitOneSlot();
-        let sim = pickSim();
-        while (!sim && inflight.length) { await waitOneSlot(); sim = pickSim(); }
-        sim ??= usableSims()[0] ?? sims[0]!;
-        const gap = lastSmsReqAt + SMS_GAP_MS - Date.now();
-        if (gap > 0) await sleep(gap);
-        const markerId = await maxSmsId();
+        let sim: ActiveSim | null = null;
+        while (!sim) {
+          if (!(await stillRunning(reportId))) return false;
+          sim = pickSim();
+          if (!sim) {
+            if (inflight.length > 0) await waitOneSlot();
+            else await sleep(400);
+          }
+        }
+        simPending.set(sim.id, (simPending.get(sim.id) ?? 0) + 1);
         let sms: Awaited<ReturnType<typeof pinflEngine.prepareAndRequestSms>> | null = null;
         let notReq = '';
-        for (let tryNo = 1; tryNo <= 3 && !sms; tryNo++) {
-          try { sms = await pinflEngine.prepareAndRequestSms(it.monitoringUrl, client.pinfl, it.workNumber, sim.phone); }
-          catch (e) {
-            if (!(e instanceof MibSmsNotRequested)) throw e;
-            notReq = e.message;
-            if (e.kind !== 'captcha') break;
-            await sleep(1500);
+        let markerId = 0;
+        try {
+          const gap = lastSmsReqAt + SMS_GAP_MS - Date.now();
+          if (gap > 0) await sleep(gap);
+          markerId = await maxSmsId();
+          for (let tryNo = 1; tryNo <= 3 && !sms; tryNo++) {
+            try { sms = await pinflEngine.prepareAndRequestSms(it.monitoringUrl, client.pinfl, it.workNumber, sim.phone); }
+            catch (e) {
+              if (!(e instanceof MibSmsNotRequested)) throw e;
+              notReq = e.message;
+              if (e.kind !== 'captcha') break;
+              await sleep(1500);
+            }
           }
+          if (sms) {
+            lastSmsReqAt = Date.now();
+            inflight.push({
+              clientId: client.id, pinfl: client.pinfl, workNumber: it.workNumber, caseId: it.caseId,
+              verifyFormAction: sms.verifyFormAction, markerId, simId: sim.id, requestedAt: Date.now(),
+              tried: new Set(), tries: 0, engine: pinflEngine,
+            });
+          }
+        } finally {
+          simPending.set(sim.id, Math.max(0, (simPending.get(sim.id) ?? 1) - 1));
         }
         if (!sms) {
           log(`${client.pinfl} · ${it.workNumber} ✗ ${notReq}`);
@@ -1108,12 +1130,6 @@ export async function runMibReportJob(jobId: number): Promise<void> {
           if (rem <= 0) await finalizeClient(client.id, client.pinfl);
           continue;
         }
-        lastSmsReqAt = Date.now();
-        inflight.push({
-          clientId: client.id, pinfl: client.pinfl, workNumber: it.workNumber, caseId: it.caseId,
-          verifyFormAction: sms.verifyFormAction, markerId, simId: sim.id, requestedAt: Date.now(),
-          tried: new Set(), tries: 0, engine: pinflEngine,
-        });
         { const st = stat(sim); st.requested += 1; st.lastReqAt = Date.now(); }
         publish();
         log(`${client.pinfl} · ${it.workNumber} → SMS${sims.length > 1 ? ` · ${simName(sim)}` : ''}`);
@@ -1207,7 +1223,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       step1Finished = true;
     };
 
-    const STEP2_SLOTS = 8;
+    const STEP2_SLOTS = 16;
     const step2Loop = async () => {
       log(`⚡️ 2-bosqich: ${STEP2_SLOTS} ta parallel oqim (${sims.length} SIM × ${SMS_WINDOW} = ${windowCap()} SMS oyna) ishga tushirildi...`);
       await Promise.all(
