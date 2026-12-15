@@ -112,14 +112,14 @@ export class MibEngine {
     }
   }
 
-  public needsSessionRefresh(maxAgeMs = 10 * 60_000, maxReqs = 35): boolean {
+  public needsSessionRefresh(maxAgeMs = 15 * 60_000, maxReqs = 35): boolean {
     if (!this.jsessionid || !this.sessionCreatedAt) return true;
     if (Date.now() - this.sessionCreatedAt >= maxAgeMs) return true;
     if (this.sessionRequests >= maxReqs) return true;
     return false;
   }
 
-  public exportSessionState(ttlMs = 10 * 60_000): { proxyUrl: string | null; jsessionid: string; cookiesJson: string; requests: number; expiresAt: Date } | null {
+  public exportSessionState(ttlMs = 15 * 60_000): { proxyUrl: string | null; jsessionid: string; cookiesJson: string; requests: number; expiresAt: Date } | null {
     if (!this.jsessionid || this.cookies.size === 0) return null;
     return {
       proxyUrl: this.proxyUrl,

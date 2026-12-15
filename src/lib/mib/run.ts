@@ -1092,8 +1092,8 @@ export async function runMibReportJob(jobId: number): Promise<void> {
           sim = null;
           while (!sim) {
             if (!(await stillRunning(reportId))) throw new Error('Toʻxtatildi');
-            if (pinflEngine.needsSessionRefresh(8.5 * 60_000, 999)) {
-              throw new Error('Wicket sessiya muddati (10 daq) yaqinlashdi — yangi sessiyada qayta uriniladi');
+            if (pinflEngine.needsSessionRefresh(13 * 60_000, 999)) {
+              throw new Error('Wicket sessiya muddati (15 daq) yaqinlashdi — yangi sessiyada qayta uriniladi');
             }
             sim = pickSim();
             if (!sim) {
