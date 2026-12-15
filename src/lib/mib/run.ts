@@ -1312,12 +1312,15 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       step1Finished = true;
     };
 
-    const STEP2_SLOTS = 50;
+    const STEP2_BASE_SLOTS = 50;
+    const STEP2_MAX_SLOTS = 80;
+    let activeStep2Cap = STEP2_BASE_SLOTS;
+    let lastBoostAt = 0;
     const step2Loop = async () => {
-      log(`⚡️ 2-bosqich: ${STEP2_SLOTS} ta parallel oqim (${sims.length} SIM × ${SMS_WINDOW} = ${windowCap()} SMS oyna) ishga tushirildi...`);
+      log(`⚡️ 2-bosqich: ${STEP2_BASE_SLOTS}..${STEP2_MAX_SLOTS} smart avto-oqim (${sims.length} SIM × ${SMS_WINDOW} = ${windowCap()} SMS oyna) ishga tushirildi...`);
       await Promise.all(
-        Array.from({ length: STEP2_SLOTS }, async (_, workerIdx) => {
-          if (workerIdx > 0) await sleep(workerIdx * 100);
+        Array.from({ length: STEP2_MAX_SLOTS }, async (_, workerIdx) => {
+          if (workerIdx > 0) await sleep(Math.min(workerIdx, STEP2_BASE_SLOTS) * 60);
           while (await stillRunning(reportId)) {
             const liveCfg = await getMibConfig().catch(() => null);
             if (liveCfg) { cfg.deepDetail = liveCfg.deepDetail; cfg.twoPhase = liveCfg.twoPhase; }
@@ -1334,10 +1337,20 @@ export async function runMibReportJob(jobId: number): Promise<void> {
               continue;
             }
             await drainOnce();
-            // Tayyor (captcha yechilgan) sessiyalar buferi: 120% × (SIM × 3), min 15, max 25 ta sessiya
-            // har doim SMS yuborishga 0ms kutishda shay tursin (15 daq TTL ichida, FIFO tartibda).
+            // Tayyor (captcha yechilgan) sessiyalar buferi: 120% × (SIM × 3), min 15, max 25 ta.
+            // Smart Boost: tayyor sessiya < 5 ga tushsa har 3s da +10 tadan worker (max 80) avtomatik ulanadi;
+            // bufer to'lgach 15s da asta-sekin 50 ga qaytadi.
             const readyTarget = Math.min(25, Math.max(15, Math.ceil(sims.length * SMS_WINDOW * 1.2)));
-            if (readyPreSolved >= readyTarget && !hasFreeSimSlot()) {
+            const nowTs = Date.now();
+            if (readyPreSolved < 5 && activeStep2Cap < STEP2_MAX_SLOTS && nowTs - lastBoostAt >= 3000) {
+              activeStep2Cap = Math.min(STEP2_MAX_SLOTS, activeStep2Cap + 10);
+              lastBoostAt = nowTs;
+              log(`⚡️ Smart Boost: tayyor sessiya ${readyPreSolved} (<5) → Step-2 workerlar ${activeStep2Cap} taga oshirildi`);
+            } else if (readyPreSolved >= readyTarget && activeStep2Cap > STEP2_BASE_SLOTS && nowTs - lastBoostAt >= 15_000) {
+              activeStep2Cap = Math.max(STEP2_BASE_SLOTS, activeStep2Cap - 10);
+              lastBoostAt = nowTs;
+            }
+            if (workerIdx >= activeStep2Cap || (readyPreSolved >= readyTarget && !hasFreeSimSlot())) {
               await sleep(300);
               continue;
             }
