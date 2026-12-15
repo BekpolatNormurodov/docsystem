@@ -38,19 +38,11 @@ const SMS_WINDOW = 3;
 //
 // SIM «sovutish»: bir SIMga so'ralgan SMS ketma-ket shuncha marta kelmasa (SIM o'chgan / balans / forwarder
 // uxlagan) — u SIM_COOLDOWN_MS ga chetlatiladi, ishlar qolgan SIMlarga o'tadi. Yagona SIM chetlatilmaydi.
-const SIM_MAX_MISSES = 4;
-// BITTA TELEFON, 2-6 SIM (2026-12-12): SIM-kartalar va parallel SMS oqimlari orasida 3000ms (3s)
-// Staggered Delay — MIB Rate Limit va Anti-Bot filtrlaridan 100% xavfsiz o'tish uchun.
+const SIM_MAX_MISSES = 6;
 const SMS_GAP_MS = 500;
-// Sekin SIM: kodlari kech (3-5 daqiqa, to'da bo'lib) keladigan SIM uchun kutish muddati o'zi uzayadi —
-// kech kod «egasiz» qolib keyingi ishlarga noto'g'ri sinalmasin. Chegara: shuncha ms.
-const SIM_TIMEOUT_MAX_MS = 6 * 60_000;
-// SIM JIMIB QOLDI: SMS'lar to'lqin bo'lib keladi (2026-11-23: …0986 ~5 daqiqada 30-50 ta, keyin 2-6 daqiqa
-// jim — raqamga SMS cheklovi). Shu SIMga so'ralgan SMS odatdagidan ancha uzoq kelmasa — unga YANGI so'rov
-// yuborilmaydi (dam): 1 → 3 → 5 → 10 daqiqa, ishlar boshqa SIMga o'tadi; kutayotgan ishlari kutishda qoladi.
-// Dam tugagach bitta so'rov bilan sinaladi; kod kelsa — to'liq qaytadi va bosqich nolga tushadi.
-const SIM_REST_STEPS_SEC = [5, 60, 180, 300, 600];
-const SIM_COOLDOWN_MS = 10 * 60_000;
+const SIM_TIMEOUT_MAX_MS = 2 * 60_000;
+const SIM_REST_STEPS_SEC = [5, 20, 60, 120, 300];
+const SIM_COOLDOWN_MS = 60_000;
 // Pooldagi bitta kodni bitta ishга sinash cheklovi (3-urinish limitidan oshmaslik uchun).
 const MAX_CODE_TRIES = 3;
 // Konsolga HAM yozadi, HAM web log-buferiga (/api/mib/logs jonli ko'rsatadi).
@@ -444,7 +436,8 @@ export async function runMibReportJob(jobId: number): Promise<void> {
   const publish = () => {
     const now = Date.now();
     for (const x of sims) {
-      const st = stat(x); st.label = x.label; st.phone = x.phone; st.tagged = x.tagged; st.inflight = simLoad(x.id);
+      const st = stat(x); st.label = x.label; st.phone = x.phone; st.tagged = x.tagged;
+      st.inflight = inflight.reduce((n, it) => n + (it.simId === x.id ? 1 : 0), 0);
       st.benchedUntil = (simBench.get(x.id) ?? 0) > now ? simBench.get(x.id) : undefined;
       st.timeoutMs = simTimeout(x.id);
       st.restLvl = simRestLvl.get(x.id) ?? 0;
@@ -635,7 +628,7 @@ export async function runMibReportJob(jobId: number): Promise<void> {
       if ((simRestFrom.get(x.id) ?? 0) >= oldest) continue; // shu so'rov bo'yicha allaqachon dam berilgan
       const lat = [...(simLat.get(x.id) ?? [])].sort((a, b) => a - b);
       const med = lat.length ? lat[Math.floor(lat.length / 2)]! : 15_000;
-      const stallAfter = Math.min(90_000, Math.max(30_000, med * 3));
+      const stallAfter = Math.min(110_000, Math.max(60_000, med * 4));
       const lastOk = stat(x).lastOkAt ?? 0;
       if (now - oldest < stallAfter || lastOk > oldest) continue;
       const lvl = Math.min(SIM_REST_STEPS_SEC.length, (simRestLvl.get(x.id) ?? 0) + 1);
@@ -1101,13 +1094,13 @@ export async function runMibReportJob(jobId: number): Promise<void> {
           const gap = lastSmsReqAt + SMS_GAP_MS - Date.now();
           if (gap > 0) await sleep(gap);
           markerId = await maxSmsId();
-          for (let tryNo = 1; tryNo <= 3 && !sms; tryNo++) {
+          for (let tryNo = 1; tryNo <= 2 && !sms; tryNo++) {
             try { sms = await pinflEngine.prepareAndRequestSms(it.monitoringUrl, client.pinfl, it.workNumber, sim.phone); }
             catch (e) {
               if (!(e instanceof MibSmsNotRequested)) throw e;
               notReq = e.message;
               if (e.kind !== 'captcha') break;
-              await sleep(1500);
+              await sleep(500);
             }
           }
           if (sms) {
