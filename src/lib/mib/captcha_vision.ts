@@ -1,3 +1,6 @@
+import fs from 'fs';
+import path from 'path';
+
 const PROMPT =
   'This image contains a math expression written in Uzbek words using Cyrillic script, ' +
   'e.g. "ўн беш + тўрт" or "йигирма бир - саккиз" or "ўттиз икки - етти". ' +
@@ -10,6 +13,17 @@ export class VisionCaptchaSolver {
 
   constructor(model = 'claude-sonnet-5') {
     this.model = model;
+  }
+
+  private logError(entry: Record<string, unknown>) {
+    try {
+      const dir = path.join(process.cwd(), 'data');
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const line = JSON.stringify({ ts: new Date().toISOString(), model: this.model, ...entry }) + '\n';
+      fs.appendFileSync(path.join(dir, 'vision_errors.jsonl'), line);
+    } catch {
+      /* ignore file write errors */
+    }
   }
 
   async solve(imageBuffer: Buffer, retries = 2): Promise<string | null> {
@@ -55,6 +69,7 @@ export class VisionCaptchaSolver {
         if (!res.ok) {
           const errBody = await res.text().catch(() => '');
           console.warn(`[VisionCaptcha] HTTP ${res.status} (attempt ${attempt + 1}/${retries + 1}): ${errBody.slice(0, 200)}`);
+          this.logError({ reason: 'http_error', status: res.status, attempt: attempt + 1, detail: errBody.slice(0, 500) });
           // Do not retry on auth or invalid request errors
           if (res.status === 401 || res.status === 403 || res.status === 400) return null;
           continue;
@@ -62,10 +77,12 @@ export class VisionCaptchaSolver {
 
         const data = (await res.json()) as {
           content?: Array<{ type?: string; text?: string }>;
+          stop_reason?: string;
         };
         const textBlock = data.content?.find((b) => b.type === 'text' && typeof b.text === 'string');
         if (!textBlock?.text) {
-          console.warn(`[VisionCaptcha] Bo'sh javob (attempt ${attempt + 1}/${retries + 1})`);
+          console.warn(`[VisionCaptcha] Bo'sh javob (attempt ${attempt + 1}/${retries + 1}, stop=${data.stop_reason ?? '?'})`);
+          this.logError({ reason: 'empty_text', attempt: attempt + 1, stop_reason: data.stop_reason ?? null });
           continue;
         }
 
@@ -75,9 +92,11 @@ export class VisionCaptchaSolver {
           if (!Number.isNaN(n) && n >= 0 && n <= 99) return String(n);
         }
         console.warn(`[VisionCaptcha] Son topilmadi: "${textBlock.text.trim().slice(0, 60)}"`);
+        this.logError({ reason: 'invalid_number', attempt: attempt + 1, raw: textBlock.text.trim().slice(0, 200) });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         console.warn(`[VisionCaptcha] Xato (attempt ${attempt + 1}/${retries + 1}): ${msg}`);
+        this.logError({ reason: 'exception', attempt: attempt + 1, detail: msg });
       }
     }
 
