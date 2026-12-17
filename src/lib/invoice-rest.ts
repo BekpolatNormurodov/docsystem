@@ -10,13 +10,13 @@ import { getBojiAmount } from './konveyer-buxgalter';
 import { dueForStage } from './konveyer-sla';
 import { firmPrimaryCourt, firmCourtsOrdered } from './court-routing';
 import { proxyDispatcher } from './cabinet/api';
-import { VisionCaptchaSolver } from './mib/captcha_vision';
+import { InvoiceCaptchaVision } from './invoice_captcha_vision';
 
 const CAPTCHA_API = 'https://recaptcha.sud.uz/api/v1/captcha';
 const INVOICE_API = 'https://billing.sud.uz/api/invoice/captcha/create';
 const DOCUMENT_API = 'https://billing.sud.uz/api/invoice/asDocument';
 const SITE_KEY = 'site_bbdb0625df8a200e73f37ebccf0c62ac';
-const visionCaptcha = new VisionCaptchaSolver();
+const visionCaptcha = new InvoiceCaptchaVision();
 
 const STORAGE_DIR = path.join(process.cwd(), 'storage', 'invoices');
 
