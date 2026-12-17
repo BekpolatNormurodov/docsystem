@@ -10,11 +10,13 @@ import { getBojiAmount } from './konveyer-buxgalter';
 import { dueForStage } from './konveyer-sla';
 import { firmPrimaryCourt, firmCourtsOrdered } from './court-routing';
 import { proxyDispatcher } from './cabinet/api';
+import { VisionCaptchaSolver } from './mib/captcha_vision';
 
 const CAPTCHA_API = 'https://recaptcha.sud.uz/api/v1/captcha';
 const INVOICE_API = 'https://billing.sud.uz/api/invoice/captcha/create';
 const DOCUMENT_API = 'https://billing.sud.uz/api/invoice/asDocument';
 const SITE_KEY = 'site_bbdb0625df8a200e73f37ebccf0c62ac';
+const visionCaptcha = new VisionCaptchaSolver();
 
 const STORAGE_DIR = path.join(process.cwd(), 'storage', 'invoices');
 
@@ -142,6 +144,7 @@ export function buildRestPayload(firm: Firm, opts: { amount: number; courtId?: s
 export async function getCaptchaToken(): Promise<string> {
   let lastMsg = 'token olinmadi';
   for (let attempt = 1; attempt <= MAX_CAPTCHA_RETRY; attempt++) {
+    const startedAt = Date.now();
     const res = await fetchWithRetry(`${CAPTCHA_API}/analyze`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/plain, */*' },
@@ -150,8 +153,29 @@ export async function getCaptchaToken(): Promise<string> {
     const data = await safeJson(res);
     if (!res.ok) { lastMsg = `analyze ${res.status}`; await sleep(1500); continue; }
     if (data.challengeRequired === false && data.token) return data.token as string;
-    // Challenge talab qilindi — skip qilib qayta urinamiz (odam aralashmaydi).
-    lastMsg = 'captcha challenge — skip/retry';
+    if (data.challenge?.id && data.challenge?.imageBase64) {
+      const answer = await visionCaptcha.solve(Buffer.from(data.challenge.imageBase64, 'base64'));
+      const numericAnswer = answer == null ? null : Number(answer);
+      if (numericAnswer != null && Number.isInteger(numericAnswer)) {
+        const solveRes = await fetchWithRetry(`${CAPTCHA_API}/challenge/solve`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            challengeId: data.challenge.id,
+            answer: numericAnswer,
+            siteKey: SITE_KEY,
+            solveTimeMS: Math.max(1000, Date.now() - startedAt),
+          }),
+        });
+        const solved = await safeJson(solveRes);
+        if (solveRes.ok && solved.success === true && solved.token) return solved.token as string;
+        lastMsg = `challenge solve ${solveRes.status}`;
+      } else {
+        lastMsg = 'vision captcha javobi olinmadi';
+      }
+    } else {
+      lastMsg = 'captcha challenge — javob formati topilmadi';
+    }
     await sleep(1500);
   }
   throw new Error(lastMsg);
