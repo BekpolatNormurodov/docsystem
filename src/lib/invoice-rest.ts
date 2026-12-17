@@ -119,7 +119,7 @@ async function fetchWithRetry(
           ...(options.headers as Record<string, string> | undefined),
         },
       } as RequestInit);
-      clearTimeout(timeoutId);
+      // Timer ataylab tozalanmaydi: abort javob tanasini o'qishni ham (arrayBuffer/text) 20s da uzadi.
       return response;
     } catch (err) {
       clearTimeout(timeoutId);
