@@ -102,7 +102,7 @@ async function fetchWithRetry(
   let lastErr: unknown;
   for (let attempt = 1; attempt <= maxTry; attempt++) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 20_000);
+    const timeoutId = setTimeout(() => controller.abort(), lease ? 15_000 : 20_000);
     try {
       // Invoice yaratishda maxsus invoice-proxy puli (lease) ishlatiladi; tashqi chaqiruvlar
       // (masalan konveyer-packet PDF yuklash) esa avvalgidek CABINET_PROXY_URL orqali o'tadi.
