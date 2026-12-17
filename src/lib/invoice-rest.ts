@@ -28,8 +28,8 @@ const MAX_RETRIES = 4;                 // proksisiz rejimda har bir so'rov uchun
 const PROXY_FETCH_RETRIES = 2;         // proksi bilan tez fail-fast (yangi IPga o'tish uchun)
 const DELAY_BETWEEN_REQUESTS = 700;    // proksisiz rejimda ketma-ket so'rovlar orasidagi pauza
 const CONCURRENCY = 3;                  // proksisiz (bitta IP) zaxira parallel soni
-const PROXY_CONCURRENCY = 400;          // maxsus invoice proksi puli bilan parallel workerlar soni
-const VISION_CONCURRENCY = 60;          // Anthropic Haiku API 429 oldini olish uchun parallel vision limiti
+const PROXY_CONCURRENCY = 40;           // maxsus invoice proksi puli bilan parallel workerlar soni
+const VISION_CONCURRENCY = 40;          // Anthropic Haiku API 429 oldini olish uchun parallel vision limiti
 const DB_WRITE_CONCURRENCY = 15;        // MySQL ulanish puli to'lib ketmasligi uchun DB yozish limiti
 const BATCH_SIZE = 15;                  // faqat proksisiz rejimda har 15 tadan keyin tanaffus
 const BATCH_PAUSE_MS = 10_000;          // faqat proksisiz rejimda tanaffus vaqti
@@ -40,7 +40,7 @@ const PROXY_ITEM_RETRY_BACKOFF = 600;  // proksi bilan yangi IPda tezkor qayta u
 const MAX_COUNT = 2000;                 // bir paketda ko'pi bilan
 // «Uzilish» himoyasi: ketma-ket ko'p kvitansiya chiqmasa qisqa tanaffus qilib davom etamiz.
 const DISRUPT_THRESHOLD = 6;
-const PROXY_DISRUPT_THRESHOLD = 40;
+const PROXY_DISRUPT_THRESHOLD = 15;
 const DISRUPT_PAUSE_MS = 30_000;
 const PROXY_DISRUPT_PAUSE_MS = 10_000;
 // Bazadan tiklaganda: non-terminal (RUNNING/PAUSING) batch shu vaqtdan ko'p tegilmagan
