@@ -19,7 +19,7 @@ const dt = (iso: string) => { const d = new Date(iso); const p = (x: number) => 
 interface RowProg { done: number; total: number; ok: number; failed: number; phase: string; pauseLeftMs: number; error?: string }
 
 // Bir paketda ko'pi bilan shuncha — backend MAX_COUNT (invoice-rest.ts) bilan mos.
-const ROW_CAP = 200;
+const ROW_CAP = 2000;
 
 /**
  * One (firm × court) invoice row: creates HAQIQIY billing boji kvitansiyalarini shu sudga
@@ -145,13 +145,14 @@ function CourtInvoiceRow({ firmId, court, snapshotId, amount, onDone }: { firmId
       )}
 
       <div className="mt-2 flex items-center gap-2">
-        {/* Soni — pro dropdown. Qolgani <200 bo'lsa «Hammasi», aks holda 25/50/100/200. */}
+        {/* Soni — pro dropdown. Qolgani <=2000 bo'lsa «Hammasi» ham qo'shiladi. */}
         <Select
           value={String(count)} label={`${court.courtName} ${t('invoice soni')}`} searchAfter={99} className="w-48 shrink-0"
           options={(() => {
             const el = court.eligible;
-            const opts = el < 200 ? [...[25, 50, 100].filter((v) => v < el), el] : [25, 50, 100, 200];
-            return opts.map((v) => ({ value: String(v), label: (el < 200 && v === el) ? `${t('Hammasi')} (${n(v)})` : `${v} ${t('ta')}` }));
+            const presets = [25, 50, 100, 200, 400, 500, 1000, 2000];
+            const opts = el <= ROW_CAP ? [...presets.filter((v) => v < el), el] : presets;
+            return opts.map((v) => ({ value: String(v), label: (el <= ROW_CAP && v === el) ? `${t('Hammasi')} (${n(v)})` : `${v} ${t('ta')}` }));
           })()}
           onChange={(v) => setCount(Number(v) || cap)}
         />

@@ -106,8 +106,8 @@ export function InvoiceCreateForm({ firms, bojiAmount }: { firms: FirmLite[]; bo
       <Select label={t('Firma')} value={firmId} onChange={setFirmId}
         options={firms.map((f) => ({ value: String(f.id), label: f.shortName }))} />
 
-      <TextField label={t('Soni (1–100)')} value={count}
-        onChange={(v) => setCount(String(Math.min(100, Math.max(1, Number(v.replace(/\D/g, '')) || 1))))} />
+      <TextField label={t('Soni (1–2000)')} value={count}
+        onChange={(v) => setCount(String(Math.min(2000, Math.max(1, Number(v.replace(/\D/g, '')) || 1))))} />
 
       <div className="rounded-xl border border-line bg-surface-2 p-3 text-xs text-muted">
         <div>STIR: {firm?.stir || '—'}</div>

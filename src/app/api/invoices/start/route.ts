@@ -10,7 +10,7 @@ export async function POST(req: NextRequest) {
   const t = getT();
   const body = await req.json().catch(() => ({}));
   const firmId = Number(body?.firmId);
-  const count = Math.max(1, Math.min(100, Number(body?.count) || 1));
+  const count = Math.max(1, Math.min(2000, Number(body?.count) || 1));
   if (!firmId) {
     return NextResponse.json({ error: t('firmId toʻgʻri boʻlishi kerak') }, { status: 400 });
   }

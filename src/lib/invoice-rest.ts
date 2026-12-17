@@ -11,6 +11,7 @@ import { dueForStage } from './konveyer-sla';
 import { firmPrimaryCourt, firmCourtsOrdered } from './court-routing';
 import { proxyDispatcher } from './cabinet/api';
 import { InvoiceCaptchaVision } from './invoice_captcha_vision';
+import { acquireInvoiceProxy, hasInvoiceProxies, type InvoiceProxyLease } from './invoice-proxy';
 
 const CAPTCHA_API = 'https://recaptcha.sud.uz/api/v1/captcha';
 const INVOICE_API = 'https://billing.sud.uz/api/invoice/captcha/create';
@@ -21,27 +22,54 @@ const visionCaptcha = new InvoiceCaptchaVision();
 const STORAGE_DIR = path.join(process.cwd(), 'storage', 'invoices');
 
 // -------------------------------------------------------------
-// SOZLAMALAR (more_invoice.js dagidek — IP blok bo'lmasligi uchun)
+// SOZLAMALAR (maxsus 500 ta Toshkent proksi → 400 ta parallel worker)
 // -------------------------------------------------------------
-const MAX_RETRIES = 4;                 // har bir so'rov uchun maksimal qayta urinish
-const DELAY_BETWEEN_REQUESTS = 700;    // guruh ichida ketma-ket so'rovlar orasidagi qisqa pauza
-const CONCURRENCY = 3;                  // guruh ichida bir vaqtda nechta kvitansiya (tezlash)
-const BATCH_SIZE = 15;                  // har 15 ta kvitansiyadan keyin katta tanaffus
-const BATCH_PAUSE_MS = 10_000;          // katta tanaffus vaqti (10 soniya) — IP blok bo'lmasligi uchun
-const MAX_CAPTCHA_RETRY = 5;            // challenge kelsa skip qilib qayta analyze urinishlari
-const MAX_ITEM_ATTEMPTS = 3;           // bitta kvitansiya uchun tashqi qayta urinish; 3 tada ham bo'lmasa → shu item «uzildi», DAVOM etadi
-const ITEM_RETRY_BACKOFF = 2500;       // urinishlar orasidagi kutish (o'sib boradi)
-const MAX_COUNT = 300;                  // bir paketda ko'pi bilan (25/50/100/200/300)
-// «Uzilish» himoyasi: ketma-ket shuncha kvitansiya 3 urinishda ham chiqmasa — bu tarmoq/IP uzilishi;
-// uzoq tanaffus qilib, KEYIN DAVOM etamiz (butun paketni to'xtatmaymiz — faqat «Bekor» to'xtatadi).
+const MAX_RETRIES = 4;                 // proksisiz rejimda har bir so'rov uchun maksimal qayta urinish
+const PROXY_FETCH_RETRIES = 2;         // proksi bilan tez fail-fast (yangi IPga o'tish uchun)
+const DELAY_BETWEEN_REQUESTS = 700;    // proksisiz rejimda ketma-ket so'rovlar orasidagi pauza
+const CONCURRENCY = 3;                  // proksisiz (bitta IP) zaxira parallel soni
+const PROXY_CONCURRENCY = 400;          // maxsus invoice proksi puli bilan parallel workerlar soni
+const VISION_CONCURRENCY = 60;          // Anthropic Haiku API 429 oldini olish uchun parallel vision limiti
+const DB_WRITE_CONCURRENCY = 15;        // MySQL ulanish puli to'lib ketmasligi uchun DB yozish limiti
+const BATCH_SIZE = 15;                  // faqat proksisiz rejimda har 15 tadan keyin tanaffus
+const BATCH_PAUSE_MS = 10_000;          // faqat proksisiz rejimda tanaffus vaqti
+const MAX_CAPTCHA_RETRY = 5;            // challenge kelsa qayta analyze/solve urinishlari
+const MAX_ITEM_ATTEMPTS = 4;           // bitta kvitansiya uchun tashqi qayta urinish (har safar yangi IP)
+const ITEM_RETRY_BACKOFF = 2500;       // proksisiz rejimda urinishlar orasidagi kutish
+const PROXY_ITEM_RETRY_BACKOFF = 600;  // proksi bilan yangi IPda tezkor qayta urinish
+const MAX_COUNT = 2000;                 // bir paketda ko'pi bilan
+// «Uzilish» himoyasi: ketma-ket ko'p kvitansiya chiqmasa qisqa tanaffus qilib davom etamiz.
 const DISRUPT_THRESHOLD = 6;
+const PROXY_DISRUPT_THRESHOLD = 40;
 const DISRUPT_PAUSE_MS = 30_000;
+const PROXY_DISRUPT_PAUSE_MS = 10_000;
 // Bazadan tiklaganda: non-terminal (RUNNING/PAUSING) batch shu vaqtdan ko'p tegilmagan
-// bo'lsa (server qayta ishga tushgan, fon jarayon o'lgan) — BLOCKED deb ko'rsatamiz,
-// aks holda UI cheksiz poll qiladi. Item timeout (3×20s) + pauza (15s)dan katta.
+// bo'lsa (server qayta ishga tushgan, fon jarayon o'lgan) — BLOCKED deb ko'rsatamiz.
 const STALE_MS = 90_000;
+const PERSIST_THROTTLE_MS = 600;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function createSemaphore(limit: number) {
+  let active = 0;
+  const queue: Array<() => void> = [];
+  return async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (active >= limit) {
+      await new Promise<void>((resolve) => queue.push(resolve));
+    }
+    active += 1;
+    try {
+      return await fn();
+    } finally {
+      active -= 1;
+      const next = queue.shift();
+      if (next) next();
+    }
+  };
+}
+
+const withVisionSlot = createSemaphore(VISION_CONCURRENCY);
+const withDbWriteSlot = createSemaphore(DB_WRITE_CONCURRENCY);
 
 /**
  * Xato IP blok/tarmoq (qayta urinishga arziydi, «IP bloklandi» deb ko'rsatiladi) mi,
@@ -52,6 +80,10 @@ function isBlockError(msg: string): boolean {
   return /\b(429|403|5\d\d)\b|timeout|timed?\s*out|abort|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|network|fetch failed|captcha|challenge|analyze|token olinmadi/i.test(msg);
 }
 
+function isProxyNetworkError(msg: string): boolean {
+  return /\b(429|403|502|503|504)\b|timeout|timed?\s*out|abort|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|network|fetch failed|UND_ERR|socket/i.test(msg);
+}
+
 async function safeJson(res: Response): Promise<any> {
   const text = await res.text();
   try { return JSON.parse(text); } catch { return { rawText: text.slice(0, 300) }; }
@@ -60,17 +92,21 @@ async function safeJson(res: Response): Promise<any> {
 // -------------------------------------------------------------
 // SAFE FETCH (timeout + 429/403 aniqlash + backoff)
 // -------------------------------------------------------------
-async function fetchWithRetry(url: string, options: RequestInit = {}, retries = MAX_RETRIES): Promise<Response> {
+async function fetchWithRetry(
+  url: string,
+  options: RequestInit = {},
+  retries?: number,
+  lease?: InvoiceProxyLease | null,
+): Promise<Response> {
+  const maxTry = retries ?? (lease ? PROXY_FETCH_RETRIES : MAX_RETRIES);
   let lastErr: unknown;
-  for (let attempt = 1; attempt <= retries; attempt++) {
+  for (let attempt = 1; attempt <= maxTry; attempt++) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 20_000);
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 20_000);
-      // billing.sud.uz is *.sud.uz — same egress block as cabinetapi. When CABINET_PROXY_URL
-      // is set (docker wires it to the cabinet-proxy sidecar, which itself may relocate egress
-      // via UPSTREAM_PROXY), ride the SAME tunnel so invoice PDFs are reachable from a blocked
-      // prod IP. Unset (local dev) → direct fetch, unchanged.
-      const disp = proxyDispatcher();
+      // Invoice yaratishda maxsus invoice-proxy puli (lease) ishlatiladi; tashqi chaqiruvlar
+      // (masalan konveyer-packet PDF yuklash) esa avvalgidek CABINET_PROXY_URL orqali o'tadi.
+      const disp = lease ? lease.dispatcher : proxyDispatcher();
       const response = await fetch(url, {
         ...options,
         signal: controller.signal,
@@ -86,9 +122,10 @@ async function fetchWithRetry(url: string, options: RequestInit = {}, retries = 
       clearTimeout(timeoutId);
       return response;
     } catch (err) {
+      clearTimeout(timeoutId);
       lastErr = err;
-      if (attempt === retries) throw err;
-      await sleep(6000 * attempt);
+      if (attempt === maxTry) throw err;
+      await sleep(lease ? 800 * attempt : 6000 * attempt);
     }
   }
   throw lastErr;
@@ -139,22 +176,31 @@ export function buildRestPayload(firm: Firm, opts: { amount: number; courtId?: s
 }
 
 // -------------------------------------------------------------
-// BOSQICH 1: CAPTCHA token — challenge kelsa skip qilib qayta urinish
+// BOSQICH 1: CAPTCHA token — challenge kelsa Vision bilan yechish
 // -------------------------------------------------------------
-export async function getCaptchaToken(): Promise<string> {
+export async function getCaptchaToken(lease?: InvoiceProxyLease | null): Promise<string> {
   let lastMsg = 'token olinmadi';
-  for (let attempt = 1; attempt <= MAX_CAPTCHA_RETRY; attempt++) {
+  const maxTry = lease ? 3 : MAX_CAPTCHA_RETRY;
+  for (let attempt = 1; attempt <= maxTry; attempt++) {
     const startedAt = Date.now();
     const res = await fetchWithRetry(`${CAPTCHA_API}/analyze`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/plain, */*' },
       body: JSON.stringify({ siteKey: SITE_KEY, action: 'create_invoice', timestamp: Date.now(), signals: {} }),
-    });
+    }, undefined, lease);
     const data = await safeJson(res);
-    if (!res.ok) { lastMsg = `analyze ${res.status}`; await sleep(1500); continue; }
+    if (!res.ok) {
+      lastMsg = `analyze ${res.status}`;
+      if (lease && (res.status === 429 || res.status === 403 || res.status >= 500)) {
+        lease.markFailed(60_000);
+        throw new Error(lastMsg); // yangi Toshkent IPga tezkor o'tish
+      }
+      await sleep(lease ? 600 : 1500);
+      continue;
+    }
     if (data.challengeRequired === false && data.token) return data.token as string;
     if (data.challenge?.id && data.challenge?.imageBase64) {
-      const answer = await visionCaptcha.solve(Buffer.from(data.challenge.imageBase64, 'base64'));
+      const answer = await withVisionSlot(() => visionCaptcha.solve(Buffer.from(data.challenge.imageBase64, 'base64')));
       const numericAnswer = answer == null ? null : Number(answer);
       if (numericAnswer != null && Number.isInteger(numericAnswer)) {
         const solveRes = await fetchWithRetry(`${CAPTCHA_API}/challenge/solve`, {
@@ -166,17 +212,21 @@ export async function getCaptchaToken(): Promise<string> {
             siteKey: SITE_KEY,
             solveTimeMS: Math.max(1000, Date.now() - startedAt),
           }),
-        });
+        }, undefined, lease);
         const solved = await safeJson(solveRes);
         if (solveRes.ok && solved.success === true && solved.token) return solved.token as string;
         lastMsg = `challenge solve ${solveRes.status}`;
+        if (lease && (solveRes.status === 429 || solveRes.status === 403)) {
+          lease.markFailed(60_000);
+          throw new Error(lastMsg);
+        }
       } else {
         lastMsg = 'vision captcha javobi olinmadi';
       }
     } else {
       lastMsg = 'captcha challenge — javob formati topilmadi';
     }
-    await sleep(1500);
+    await sleep(lease ? 500 : 1500);
   }
   throw new Error(lastMsg);
 }
@@ -192,14 +242,21 @@ export function billingRequestBody(token: string, payload: RestPayload): Record<
   return { ...payload, amount: Math.round(payload.amount * BILLING_AMOUNT_MULTIPLIER), captchaToken: token };
 }
 
-export async function createInvoiceRest(token: string, payload: RestPayload): Promise<string> {
+export async function createInvoiceRest(
+  token: string,
+  payload: RestPayload,
+  lease?: InvoiceProxyLease | null,
+): Promise<string> {
   const res = await fetchWithRetry(INVOICE_API, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/plain, */*' },
     body: JSON.stringify(billingRequestBody(token, payload)),
-  });
+  }, undefined, lease);
   const data = await safeJson(res);
-  if (!(res.status === 201 || res.ok)) throw new Error(`create ${res.status}: ${JSON.stringify(data).slice(0, 200)}`);
+  if (!(res.status === 201 || res.ok)) {
+    if (lease && (res.status === 429 || res.status === 403)) lease.markFailed(60_000);
+    throw new Error(`create ${res.status}: ${JSON.stringify(data).slice(0, 200)}`);
+  }
   const invoiceNo = data.invoice || data.invoiceNumber || data.id || data.code;
   if (!invoiceNo) throw new Error('server javobida invoice raqami yo‘q');
   return String(invoiceNo);
@@ -208,10 +265,13 @@ export async function createInvoiceRest(token: string, payload: RestPayload): Pr
 // -------------------------------------------------------------
 // BOSQICH 3: PDF yuklab olish → storage/invoices/{no}.pdf
 // -------------------------------------------------------------
-export async function downloadInvoicePdf(invoiceNo: string): Promise<string> {
+export async function downloadInvoicePdf(
+  invoiceNo: string,
+  lease?: InvoiceProxyLease | null,
+): Promise<string> {
   const res = await fetchWithRetry(`${DOCUMENT_API}?invoice=${encodeURIComponent(invoiceNo)}`, {
     method: 'GET', headers: { Accept: 'application/pdf, */*' },
-  });
+  }, undefined, lease);
   if (!res.ok) throw new Error(`PDF ${res.status}`);
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.slice(0, 4).toString() !== '%PDF') throw new Error('PDF emas');
@@ -237,7 +297,15 @@ export interface BatchProgress {
   items: BatchItem[];
   error?: string;              // BLOCKED/uzilish bo'lganda: IP blok/tarmoq xabari
 }
-interface Batch extends BatchProgress { id: string; firmId: number; amount: number; aborted?: boolean; recentFails?: number; inFlight?: Set<number> }
+interface Batch extends BatchProgress {
+  id: string;
+  firmId: number;
+  amount: number;
+  aborted?: boolean;
+  recentFails?: number;
+  inFlight?: Set<number>;
+  lastPersistedAt?: number;
+}
 
 const g = globalThis as unknown as { __invoiceRestBatches?: Map<string, Batch> };
 const batches = g.__invoiceRestBatches ?? new Map<string, Batch>();
@@ -376,8 +444,11 @@ async function saveRecord(batchId: string, firmId: number, payload: RestPayload,
   });
 }
 
-/** In-memory progress'ni bazaga sinxronlaydi (xato bo'lsa jarayonni to'xtatmaydi). */
-async function persistBatch(b: Batch): Promise<void> {
+/** In-memory progress'ni bazaga sinxronlaydi (400 workerda DB qulflanmasligi uchun throttle bilan). */
+async function persistBatch(b: Batch, force = false): Promise<void> {
+  const now = Date.now();
+  if (!force && b.lastPersistedAt && now - b.lastPersistedAt < PERSIST_THROTTLE_MS) return;
+  b.lastPersistedAt = now;
   try {
     await prisma.invoiceRestBatch.update({
       where: { id: b.id },
@@ -407,24 +478,49 @@ function makeBatch(firmId: number, total: number, amount: number): Batch {
  * tanaffus bilan (IP himoyasi — «15 ta, 15s pauza») ishlaydi.
  */
 async function runBatchLoop(batch: Batch, attemptOne: (idx: number) => Promise<string>): Promise<void> {
+  const useProxyPool = hasInvoiceProxies();
+  const concurrency = useProxyPool ? PROXY_CONCURRENCY : CONCURRENCY;
+  const retryBackoff = useProxyPool ? PROXY_ITEM_RETRY_BACKOFF : ITEM_RETRY_BACKOFF;
+  const disruptThreshold = useProxyPool ? PROXY_DISRUPT_THRESHOLD : DISRUPT_THRESHOLD;
+  const disruptPauseMs = useProxyPool ? PROXY_DISRUPT_PAUSE_MS : DISRUPT_PAUSE_MS;
+
   batch.recentFails = 0;
-  // Bitta slot: 3 martagacha urinadi. Bo'lmasa — shu item «uzildi» (FAILED), lekin PAKET TO'XTAMAYDI.
+  let sharedPause: Promise<void> | null = null;
+  const maybePauseOnDisrupt = async () => {
+    if (sharedPause) { await sharedPause; return; }
+    if ((batch.recentFails ?? 0) < disruptThreshold || batch.aborted) return;
+    batch.recentFails = 0;
+    sharedPause = (async () => {
+      batch.phase = 'PAUSING';
+      await persistBatch(batch, true);
+      const until = Date.now() + disruptPauseMs;
+      while (Date.now() < until && !batch.aborted) {
+        batch.pauseLeftMs = Math.max(0, until - Date.now());
+        await sleep(500);
+      }
+      batch.pauseLeftMs = 0;
+      if (!batch.aborted) batch.phase = 'RUNNING';
+      await persistBatch(batch, true);
+    })().finally(() => { sharedPause = null; });
+    await sharedPause;
+  };
+
+  // Bitta slot: MAX_ITEM_ATTEMPTS martagacha urinadi (proksi bilan har safar yangi IP).
   const processWithRetry = async (idx: number): Promise<void> => {
     const item = batch.items[idx];
     for (let attempt = 1; attempt <= MAX_ITEM_ATTEMPTS; attempt++) {
-      if (batch.aborted) return; // faqat «Bekor» to'xtatadi
+      if (batch.aborted) return;
       try {
         const invoiceNo = await attemptOne(idx);
         item.status = 'OK'; item.invoiceNo = invoiceNo; item.message = undefined;
         batch.ok += 1; batch.done += 1;
-        batch.recentFails = 0; // muvaffaqiyat — uzilish hisoblagichini nolga
+        batch.recentFails = 0;
         return;
       } catch (e) {
         item.message = e instanceof Error ? e.message : String(e);
-        if (attempt < MAX_ITEM_ATTEMPTS && !batch.aborted) await sleep(ITEM_RETRY_BACKOFF * attempt);
+        if (attempt < MAX_ITEM_ATTEMPTS && !batch.aborted) await sleep(retryBackoff * attempt);
       }
     }
-    // 3 tada ham bo'lmadi — shu kvitansiya «uzildi», lekin qolganini DAVOM ettiramiz.
     item.status = 'FAILED'; batch.failed += 1; batch.done += 1;
     batch.recentFails = (batch.recentFails ?? 0) + 1;
     if (!batch.error) {
@@ -435,45 +531,61 @@ async function runBatchLoop(batch: Batch, attemptOne: (idx: number) => Promise<s
     }
   };
 
-  for (let start = 0; start < batch.total && !batch.aborted; start += BATCH_SIZE) {
-    batch.phase = 'RUNNING';
-    const end = Math.min(start + BATCH_SIZE, batch.total);
-    let pointer = start;
-    const worker = async () => {
-      while (pointer < end && !batch.aborted) {
-        const idx = pointer++;
-        batch.current = idx + 1;
-        await processWithRetry(idx);
-        await persistBatch(batch);
-        if (batch.aborted) return;
-        // «Uzilish» himoyasi: ketma-ket ko'p xato bo'lsa — bu tarmoq/IP uzilishi. Uzoq tanaffus qilib,
-        // KEYIN DAVOM etamiz (blok bo'lsa vaqt beradi; o'tkinchi uzilish bo'lsa tiklanadi).
-        if ((batch.recentFails ?? 0) >= DISRUPT_THRESHOLD && !batch.aborted) {
-          batch.recentFails = 0;
-          batch.phase = 'PAUSING';
-          await persistBatch(batch);
-          const until = Date.now() + DISRUPT_PAUSE_MS;
-          while (Date.now() < until && !batch.aborted) { batch.pauseLeftMs = until - Date.now(); await sleep(500); }
-          batch.pauseLeftMs = 0; batch.phase = 'RUNNING';
+  const heartbeat = setInterval(() => { void persistBatch(batch, true); }, 15_000);
+  try {
+    if (useProxyPool) {
+      // 500 ta maxsus Toshkent proksi puli: 400 tagacha worker to'xtovsiz parallel ishlaydi (batch pauzasiz).
+      batch.phase = 'RUNNING';
+      let pointer = 0;
+      const worker = async () => {
+        while (pointer < batch.total && !batch.aborted) {
+          if (sharedPause) await sharedPause;
+          if (batch.aborted) return;
+          const idx = pointer++;
+          if (idx >= batch.total) return;
+          batch.current = Math.max(batch.current, idx + 1);
+          await processWithRetry(idx);
+          void persistBatch(batch);
+          if (batch.aborted) return;
+          await maybePauseOnDisrupt();
         }
-        if (pointer < end && !batch.aborted) await sleep(DELAY_BETWEEN_REQUESTS);
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, end - start) }, () => worker()));
-    if (batch.aborted) break;
+      };
+      await Promise.all(Array.from({ length: Math.min(concurrency, batch.total) }, () => worker()));
+    } else {
+      // Zaxira (proksisiz bitta IP) rejimi: 15 talik guruhlar va 10s pauza bilan.
+      for (let start = 0; start < batch.total && !batch.aborted; start += BATCH_SIZE) {
+        batch.phase = 'RUNNING';
+        const end = Math.min(start + BATCH_SIZE, batch.total);
+        let pointer = start;
+        const worker = async () => {
+          while (pointer < end && !batch.aborted) {
+            const idx = pointer++;
+            batch.current = idx + 1;
+            await processWithRetry(idx);
+            await persistBatch(batch);
+            if (batch.aborted) return;
+            await maybePauseOnDisrupt();
+            if (pointer < end && !batch.aborted) await sleep(DELAY_BETWEEN_REQUESTS);
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(concurrency, end - start) }, () => worker()));
+        if (batch.aborted) break;
 
-    if (end < batch.total) {
-      batch.phase = 'PAUSING';
-      await persistBatch(batch);
-      const until = Date.now() + BATCH_PAUSE_MS;
-      while (Date.now() < until && !batch.aborted) { batch.pauseLeftMs = until - Date.now(); await sleep(500); }
-      batch.pauseLeftMs = 0;
+        if (end < batch.total) {
+          batch.phase = 'PAUSING';
+          await persistBatch(batch, true);
+          const until = Date.now() + BATCH_PAUSE_MS;
+          while (Date.now() < until && !batch.aborted) { batch.pauseLeftMs = until - Date.now(); await sleep(500); }
+          batch.pauseLeftMs = 0;
+        }
+      }
     }
+  } finally {
+    clearInterval(heartbeat);
   }
-  // «Bekor» → CANCELED (blok emas). Aks holda DONE — ba'zi item'lar uzilgan bo'lsa ham (failed'da ko'rinadi).
   batch.phase = batch.aborted ? 'CANCELED' : 'DONE';
   if (!batch.aborted) batch.current = batch.total;
-  await persistBatch(batch);
+  await persistBatch(batch, true);
 }
 
 export interface StartRestInput { firmId: number; count: number; }
@@ -504,14 +616,23 @@ export async function startRestBatch(input: StartRestInput): Promise<{ batchId: 
   } catch { /* baza yozuvi ixtiyoriy */ }
 
   const attemptOne = async (): Promise<string> => {
-    const token = await getCaptchaToken();
-    const invoiceNo = await createInvoiceRest(token, payload); // MINT — bundan keyin throw yo'q
-    let pdfPath: string | null = null;
-    try { pdfPath = await downloadInvoicePdf(invoiceNo); } catch { /* raqam saqlanadi, PDF ixtiyoriy */ }
-    // DB yozuvi best-effort: xato bo'lsa ham attemptOne'dan CHIQMAYDI — aks holda retry
-    // qayta kvitansiya yaratardi (pul isrofi). Kvitansiya allaqachon billing'da bor.
-    try { await saveRecord(batch.id, input.firmId, payload, invoiceNo, pdfPath); } catch { /* re-mint qilmaymiz */ }
-    return invoiceNo;
+    const lease = acquireInvoiceProxy();
+    try {
+      const token = await getCaptchaToken(lease);
+      const invoiceNo = await createInvoiceRest(token, payload, lease); // MINT — bundan keyin throw yo'q
+      lease?.markSuccess();
+      let pdfPath: string | null = null;
+      try { pdfPath = await downloadInvoicePdf(invoiceNo, lease); } catch { /* raqam saqlanadi, PDF ixtiyoriy */ }
+      // DB yozuvi best-effort (semaphore bilan, 400 workerda MySQL pulini to'ldirmaslik uchun).
+      try { await withDbWriteSlot(() => saveRecord(batch.id, input.firmId, payload, invoiceNo, pdfPath)); } catch { /* re-mint qilmaymiz */ }
+      return invoiceNo;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (lease && isProxyNetworkError(msg)) lease.markFailed(45_000);
+      throw err;
+    } finally {
+      lease?.release();
+    }
   };
 
   void runBatchLoop(batch, attemptOne);
@@ -625,50 +746,56 @@ export async function startRestBatchForCases(
   const attemptOne = async (idx: number): Promise<string> => {
     const caseId = picked[idx].id;
     batch.inFlight?.add(caseId); // shu case hozir mint qilinyapti — parallel yangi paket uni olmaydi
+    const lease = acquireInvoiceProxy();
     try {
-    const payload = payloadForCourt(courtForCase(picked[idx].courtId)); // shu case ARIZADAGI sudiga
-    const token = await getCaptchaToken();
-    const invoiceNo = await createInvoiceRest(token, payload); // MINT — bundan keyin throw yo'q
-    let pdfPath: string | null = null;
-    try { pdfPath = await downloadInvoicePdf(invoiceNo); } catch { /* raqam saqlanadi, PDF ixtiyoriy */ }
-    // Mint muvaffaqiyatli. Bundan keyingi DB xatolari attemptOne'dan CHIQMAYDI — aks holda
-    // retry qayta kvitansiya yaratardi (pul isrofi). Kvitansiya allaqachon billing'da bor.
-    try {
-      await prisma.$transaction(async (tx) => {
-        // Avval case'ni guard bilan da'vo qilamiz. 0 qator bo'lsa (case allaqachon
-        // olingan) — InvoiceRecord'ni caseId'siz yozamiz, stale caseId qoldirmaymiz.
-        const claimed = await tx.arizaCase.updateMany({
-          where: { id: caseId, receiptNumber: null },
-          data: { receiptNumber: invoiceNo, invoiceNo, batchId: invBatch.id, stage: 'INVOICE_CREATED', stageEnteredAt: now, dueAt },
-        });
-        const linkCaseId = claimed.count > 0 ? caseId : null;
-        await tx.invoiceRecord.upsert({
-          where: { invoiceNo },
-          update: { pdfPath: pdfPath ?? undefined, restBatchId: batch.id, caseId: linkCaseId },
-          create: {
-            invoiceNo, firmId: input.firmId, restBatchId: batch.id, caseId: linkCaseId,
-            paymentType: 'Давлат божи', amount, courtType: payload.courtType, courtRegion: '',
-            court: payload.courtId, pdfPath: pdfPath ?? undefined, status: 'CREATED',
-          },
-        });
-      });
-    } catch {
-      // Tranzaksiya uzildi — kvitansiya baribir yaratilgan. Best-effort: caseId'siz yozib
-      // qo'yamiz (izsiz qolmasin), lekin QAYTA yaratmaymiz.
+      const payload = payloadForCourt(courtForCase(picked[idx].courtId)); // shu case ARIZADAGI sudiga
+      const token = await getCaptchaToken(lease);
+      const invoiceNo = await createInvoiceRest(token, payload, lease); // MINT — bundan keyin throw yo'q
+      lease?.markSuccess();
+      let pdfPath: string | null = null;
+      try { pdfPath = await downloadInvoicePdf(invoiceNo, lease); } catch { /* raqam saqlanadi, PDF ixtiyoriy */ }
+      // Mint muvaffaqiyatli. DB yozuvini semaphore orqali bajaramiz — 400 workerda MySQL puli to'lib qolmaydi.
       try {
-        await prisma.invoiceRecord.upsert({
-          where: { invoiceNo },
-          update: { pdfPath: pdfPath ?? undefined, restBatchId: batch.id },
-          create: {
-            invoiceNo, firmId: input.firmId, restBatchId: batch.id, paymentType: 'Давлат божи',
-            amount, courtType: payload.courtType, courtRegion: '', court: payload.courtId,
-            pdfPath: pdfPath ?? undefined, status: 'CREATED',
-          },
-        });
-      } catch { /* iz ham qolmasa — hech bo'lmasa re-mint qilmadik */ }
-    }
-    return invoiceNo;
+        await withDbWriteSlot(() =>
+          prisma.$transaction(async (tx) => {
+            const claimed = await tx.arizaCase.updateMany({
+              where: { id: caseId, receiptNumber: null },
+              data: { receiptNumber: invoiceNo, invoiceNo, batchId: invBatch.id, stage: 'INVOICE_CREATED', stageEnteredAt: now, dueAt },
+            });
+            const linkCaseId = claimed.count > 0 ? caseId : null;
+            await tx.invoiceRecord.upsert({
+              where: { invoiceNo },
+              update: { pdfPath: pdfPath ?? undefined, restBatchId: batch.id, caseId: linkCaseId },
+              create: {
+                invoiceNo, firmId: input.firmId, restBatchId: batch.id, caseId: linkCaseId,
+                paymentType: 'Давлат божи', amount, courtType: payload.courtType, courtRegion: '',
+                court: payload.courtId, pdfPath: pdfPath ?? undefined, status: 'CREATED',
+              },
+            });
+          }),
+        );
+      } catch {
+        try {
+          await withDbWriteSlot(() =>
+            prisma.invoiceRecord.upsert({
+              where: { invoiceNo },
+              update: { pdfPath: pdfPath ?? undefined, restBatchId: batch.id },
+              create: {
+                invoiceNo, firmId: input.firmId, restBatchId: batch.id, paymentType: 'Давлат божи',
+                amount, courtType: payload.courtType, courtRegion: '', court: payload.courtId,
+                pdfPath: pdfPath ?? undefined, status: 'CREATED',
+              },
+            }),
+          );
+        } catch { /* iz ham qolmasa — hech bo'lmasa re-mint qilmadik */ }
+      }
+      return invoiceNo;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (lease && isProxyNetworkError(msg)) lease.markFailed(45_000);
+      throw err;
     } finally {
+      lease?.release();
       batch.inFlight?.delete(caseId); // mint (+DB) tugadi — endi rezervda ushlab turmaymiz
     }
   };
