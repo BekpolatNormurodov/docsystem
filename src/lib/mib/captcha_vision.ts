@@ -11,7 +11,7 @@ const PROMPT =
 export class VisionCaptchaSolver {
   private model: string;
 
-  constructor(model = 'claude-sonnet-5') {
+  constructor(model = 'claude-haiku-5') {
     this.model = model;
   }
 

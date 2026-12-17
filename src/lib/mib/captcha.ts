@@ -346,9 +346,13 @@ export class CaptchaSolver {
   async solve(imageBuffer: Buffer): Promise<string | null> {
     if (!imageBuffer || imageBuffer.length === 0) return null;
     if (this.vision) {
-      const visionAns = await this.vision.solve(imageBuffer);
-      if (visionAns !== null) return visionAns;
+      // Vaqtincha faqat Claude Vision ishlatiladi. Tesseract/ONNX fallback
+      // test qilinayotgan paytda captcha natijasini aralashtirmaslik uchun o‘chirildi.
+      return this.vision.solve(imageBuffer);
     }
+    // ANTHROPIC_API_KEY bo‘lmasa captcha yechilmaydi — OCR fallback yo‘q.
+    return null;
+    /* Tesseract/ONNX fallback vaqtincha o‘chirildi — Claude Vision null qaytarsa yuborilmaydi.
     if (!this.ready) await this.init();
     if (!this.worker) return null;
     const isPng = imageBuffer.length >= 4 && imageBuffer[0] === 0x89 && imageBuffer[1] === 0x50 && imageBuffer[2] === 0x4E && imageBuffer[3] === 0x47;
@@ -370,9 +374,9 @@ export class CaptchaSolver {
           for (const [leftX, widthW] of [[0, 330], [5, 320], [10, 310]] as const) {
             for (const [topH, botY] of [[40, 42], [44, 46], [38, 40], [42, 44]] as const) {
               for (const psm of ['6', '8', '13', '7', '11']) {
-                await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
-                const rT = await this.worker.recognize(imageBuffer, { rectangle: { left: leftX, top: 0, width: widthW, height: topH } });
-                const rB = await this.worker.recognize(imageBuffer, { rectangle: { left: leftX, top: botY, width: widthW, height: Math.min(100 - botY, 60) } });
+                await this.worker!.setParameters({ tessedit_pageseg_mode: psm as never });
+                const rT = await this.worker!.recognize(imageBuffer, { rectangle: { left: leftX, top: 0, width: widthW, height: topH } });
+                const rB = await this.worker!.recognize(imageBuffer, { rectangle: { left: leftX, top: botY, width: widthW, height: Math.min(100 - botY, 60) } });
                 const tT = rT.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
                 const tB = rB.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
 
@@ -398,9 +402,9 @@ export class CaptchaSolver {
                 for (const [leftX, widthW] of [[0, 330 * 3], [15, 310 * 3]] as const) {
                   for (const [topH, botY] of [[46 * 3, 38 * 3], [48 * 3, 40 * 3]] as const) {
                     for (const psm of ['6', '8', '13', '7']) {
-                      await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
-                      const rT = await this.worker.recognize(bmpBuf, { rectangle: { left: leftX, top: 0, width: widthW, height: topH } });
-                      const rB = await this.worker.recognize(bmpBuf, { rectangle: { left: leftX, top: botY, width: widthW, height: Math.min(300 - botY, 180) } });
+                      await this.worker!.setParameters({ tessedit_pageseg_mode: psm as never });
+                      const rT = await this.worker!.recognize(bmpBuf, { rectangle: { left: leftX, top: 0, width: widthW, height: topH } });
+                      const rB = await this.worker!.recognize(bmpBuf, { rectangle: { left: leftX, top: botY, width: widthW, height: Math.min(300 - botY, 180) } });
                       const tT = rT.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
                       const tB = rB.data?.text?.trim()?.replace(/\n+/g, ' ') || '';
                       const hasPlus1 = /\+|[қкk][ўоu]ш|qosh|qush|plus|пл[юu]с/i.test(tT) || /[сc]$/i.test(tT);
@@ -420,15 +424,15 @@ export class CaptchaSolver {
               }
             }
           }
-        } catch { /* ignore */ }
+        } catch { // ignore
         if (calculated !== null) return calculated;
       }
 
       // 2-bosqich: RAW image buffer bo'yicha har xil PSM rejimlarida o'qish
       if (calculated === null) {
         for (const psm of ['6', '7', '8', '13', '11']) {
-          await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
-          const ret = await this.worker.recognize(imageBuffer);
+          await this.worker!.setParameters({ tessedit_pageseg_mode: psm as never });
+          const ret = await this.worker!.recognize(imageBuffer);
           const txt = ret.data?.text?.trim() || '';
           if (process.env.DEBUG_CAPTCHA === 'true') {
             console.log(`[captcha debug] Pass 1 (raw, psm ${psm}) raw: "${txt.replace(/\n+/g, ' ')}"`);
@@ -444,8 +448,8 @@ export class CaptchaSolver {
           const bmpBuf = preprocessMibCaptchaToBmp(imageBuffer, thresh, 3);
           if (bmpBuf && bmpBuf !== imageBuffer) {
             for (const psm of ['7', '8', '13', '6']) {
-              await this.worker.setParameters({ tessedit_pageseg_mode: psm as never });
-              const ret = await this.worker.recognize(bmpBuf);
+              await this.worker!.setParameters({ tessedit_pageseg_mode: psm as never });
+              const ret = await this.worker!.recognize(bmpBuf);
               const txt = ret.data?.text?.trim() || '';
               const ans = this.evaluateExpression(txt, is100px);
               if (ans !== null) { calculated = ans; break; }
@@ -456,7 +460,7 @@ export class CaptchaSolver {
       }
     } catch {
       calculated = null;
-    }
     return calculated;
+    */
   }
 }
