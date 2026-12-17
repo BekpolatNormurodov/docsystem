@@ -15,6 +15,7 @@ $OUT
 
 # Runtime data — these come from mounted volumes at run time, never bake them into the image.
 # (data/ is intentionally NOT ignored: it ships the committed palata-scan.json default.)
+data/mib_captchas/
 exports
 uploads
 storage
