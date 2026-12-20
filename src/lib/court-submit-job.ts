@@ -17,11 +17,12 @@ import { resolveClaimantId } from './cabinet/claimant';
 import { releaseCourtSend } from './court-routing';
 import { paidReceiptSet, unpaidQueueReason, deliveryRequiredFirmIds, hasDeliveryProof, undeliveredQueueReason } from './court-ready';
 import { isSendInFlight } from './court-send-suits';
-import { casePause } from './case-pause';
+import { casePause, setCasePause } from './case-pause';
 import { noteQueueBlocked, resetQueueBackoff } from './court-auto-resume';
 import { resolveCabinetCourtGuid, regionForCourt } from '../../cabinet-api-skeleton/constants';
 import type { SourceCaseData } from '../../cabinet-api-skeleton/builder';
 import type { CaseFileToUpload } from '../../cabinet-api-skeleton/uploader';
+import { acquireInvoiceProxy, type InvoiceProxyLease } from './invoice-proxy';
 
 // Da'vogar (claimant) GUID endi KODDA emas — Firm.cabinetClaimantId dan o'qiladi va kerak
 // bo'lsa portaldan avtomatik aniqlanadi (src/lib/cabinet/claimant.ts). Sabab: har yangi firma
@@ -579,11 +580,10 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
       console.log(`[Job ${jobId}] ${released.count} ta osilib qolgan kunlik limit joyi bo'shatildi.`);
     }
 
-    const engine = new CabinetSubmitEngine({
-      token: sessionToken,
-      account: firmStir,
-      orgName: firm.shortName,
-    });
+    // Qoralama/Suit uchun invoice oqimidagi kabi sticky proxy pool ishlatiladi.
+    // Real yuborish yo'li bitta engine bilan qoladi.
+    const parallelDrafts = isDraftMode || isSuitMode;
+    const engineSession = { token: sessionToken, account: firmStir, orgName: firm.shortName };
 
     // IDEMPOTENTLIK: allaqachon DONE bo'lgan case qayta yuborilmaydi. Bitta odamga ikkita
     // da'vo ochilishi — qaytarib bo'lmaydigan xato, shuning uchun bu filtr eng muhimi.
@@ -830,7 +830,20 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
     const MAX_CONSECUTIVE_BLOCKED = 3;
     let stopReason: string | null = null;
 
-    for (let idx = 0; idx < targetCases.length; idx++) {
+    let nextIndex = 0;
+    const runWorker = async (workerIndex: number) => {
+      let lease: InvoiceProxyLease | null = parallelDrafts ? acquireInvoiceProxy(true) : null;
+      if (parallelDrafts && !lease) {
+        console.warn(`[Job ${jobId}] Worker ${workerIndex + 1}: bo‘sh proxy yo‘q`);
+        if (workerIndex === 0) stopReason = 'Bo‘sh proxy topilmadi';
+        return;
+      }
+      const engine = new CabinetSubmitEngine(engineSession, lease?.dispatcher);
+      try {
+      if (parallelDrafts && workerIndex) await new Promise<void>(resolve => setTimeout(resolve, workerIndex * 100));
+      while (!stopReason) {
+      const idx = nextIndex++;
+      if (idx >= targetCases.length) return;
       // Bekor qilish talabini tekshirish
       const curJob = await prisma.job.findUnique({ where: { id: jobId }, select: { cancelRequested: true } });
       if (curJob?.cancelRequested) {
@@ -865,7 +878,7 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
       const gapMs = (isDraftMode || isSuitMode)
         ? REQUEST_GAP_MS
         : caseGapFor((ac.court as { sendIntervalSec?: number } | null)?.sendIntervalSec);
-      await paceCase(gapMs, (msLeft) => {
+      if (!parallelDrafts) await paceCase(gapMs, (msLeft) => {
         const sec = Math.ceil(msLeft / 1000);
         console.log(`[Job ${jobId}] ${caseIndexStr} navbat: ${sec}s kutilmoqda...`);
         // Kutishni UI'ga ham chiqaramiz — aks holda progress 60 soniya qotib qolgandek
@@ -876,6 +889,8 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
           data: { message: `${okCount} ta ${okWord}, ${failCount} ta xato — keyingisi ${sec}s dan keyin` },
         }).catch(() => { /* progress yozuvi muhim emas, ish to'xtamasin */ });
       });
+
+      if (stopReason) break;
 
       console.log(`[Job ${jobId}] ${caseIndexStr} Case #${ac.id} (${ac.clientName}) ${noSendMode ? 'qoralama tayyorlanmoqda' : 'yuborilmoqda'}...`);
       await prisma.courtQueueItem.update({
@@ -973,7 +988,8 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
         //
         // Eslatma: qayta urinishda YANGI qoralama yaratiladi (oldingisi ADOLAT'da yetim
         // qoladi). Bu ataylab: yetim qoralama zararsiz, yuborilmagan da'vo esa yo'qotish.
-        const CASE_TRIES = 3;
+        const CASE_TRIES = parallelDrafts ? 1 : 3;
+        let saveSuitStarted = false;
         let result!: Awaited<ReturnType<typeof engine.submitCase>>;
         for (let t = 1; t <= CASE_TRIES; t++) {
           try {
@@ -985,6 +1001,7 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
               // Bosqichni bazaga yozamiz — UI navbat panelida «Ketyapti · Hujjatlar (15 ta)»
               // deb ko'rsatadi. Yozuv muhim emas: yiqilsa ish to'xtamasin.
               onStep: (step) => {
+                if (step === 'Sud ishi yaratilmoqda') saveSuitStarted = true;
                 const label = t > 1 ? `${step} (${t}-urinish)` : step;
                 void prisma.courtQueueItem.update({ where: { caseId: ac.id }, data: { step: label } }).catch(() => {});
               },
@@ -1064,6 +1081,7 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
         }
 
         if (result.ok) {
+          lease?.markSuccess();
           okCount++;
           consecutiveBlocked = 0; // muvaffaqiyat — portal sog'lom, hisoblagich nolga
           void resetQueueBackoff().catch(() => {}); // kutish jadvali ham boshiga
@@ -1087,6 +1105,9 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
           });
         } else {
           failCount++;
+          if (parallelDrafts && saveSuitStarted && !result.caseId) {
+            await setCasePause([ac.id], { reason: 'ADOLAT save-suit natijasi noma’lum — portalda tekshirish kerak', by: QUEUE_ACTOR.username });
+          }
           await syncCourtCabinetState(ac.courtId, false, result.error);
           // Xato TURI endi natijada keladi (submitter uni yutmaydi). AUTH — sessiya
           // o'lgan: qolgan ishlarni urinib ko'rish mantiqsiz, hammasi bir xil yiqiladi
@@ -1097,7 +1118,7 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
           if (result.kind === 'AUTH') {
             stopReason = 'Cabinet sessiyasi tugagan — E-IMZO bilan qayta imzolang, so\'ng davom eting';
             console.error(`⛔ [Job ${jobId}] Navbat to'xtatildi: ${stopReason}`);
-            break;
+            if (!parallelDrafts) break;
           }
           // BLOCKED/RATE_LIMIT — BITTA hodisa yetarli DALIL EMAS.
           //
@@ -1120,6 +1141,11 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
           // sanog'i yozilib, hammasi FAILED bo'lardi va avtomat qayta urinish ham tugab
           // qolardi. Portal ketma-ket 5xx bersa, bu bitta ishning ma'lumoti emas — portalning
           // o'zi. Bitta-yarim 5xx esa baribir to'xtatmaydi: shart KETMA-KET uchta.
+          if (parallelDrafts && result.kind === 'RATE_LIMIT') {
+            stopReason = 'Portal 429 — keyingi ishlar vaqtincha to‘xtatildi';
+            backoff(15 * 60_000);
+            await noteQueueBlocked();
+          }
           if (result.kind === 'BLOCKED' || result.kind === 'RATE_LIMIT' || result.kind === 'SERVER') {
             consecutiveBlocked++;
             if (consecutiveBlocked >= MAX_CONSECUTIVE_BLOCKED) {
@@ -1127,7 +1153,7 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
               const b = await noteQueueBlocked();
               stopReason = `Portal ketma-ket ${consecutiveBlocked} marta javob bermadi (${result.kind}) — ${b.waitMin} daqiqadan keyin avtomat qayta urinadi`;
               console.error(`⛔ [Job ${jobId}] Navbat to'xtatildi: ${stopReason}`);
-              break;
+              if (!parallelDrafts) break;
             }
             // Qisqa nafas: 30s, 60s — portal o'ziga kelishi mumkin, partiya esa yashaydi.
             const cool = 30_000 * consecutiveBlocked;
@@ -1176,6 +1202,14 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
               xato: result.error ?? 'Nomaʼlum xato', draftId: result.draftId ?? null, jobId,
             },
           });
+        }
+        if (parallelDrafts && result.kind === 'BLOCKED' && !stopReason) {
+          lease?.markFailed();
+          lease?.release();
+          lease = acquireInvoiceProxy(true);
+          if (!lease) return;
+          engine.setDispatcher(lease.dispatcher);
+          console.warn(`[Job ${jobId}] Qoralama proxy almashtirildi: worker ${workerIndex + 1}`);
         }
       } catch (err: any) {
         failCount++;
@@ -1234,11 +1268,18 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
       await prisma.job.update({
         where: { id: jobId },
         data: {
-          progress: idx + 1,
+          progress: { increment: 1 },
           message: `${okCount} ta ${okWord}, ${failCount} ta xato${skipCount ? `, ${skipCount} ta ${skipWord}` : ''}`,
         },
       });
-    }
+      }
+      } finally {
+        lease?.release();
+      }
+    };
+    const workerResults = await Promise.allSettled(Array.from({ length: Math.min(parallelDrafts ? 100 : 1, targetCases.length) }, (_, i) => runWorker(i)));
+    const workerFailed = workerResults.find(result => result.status === 'rejected');
+    if (workerFailed?.status === 'rejected') throw workerFailed.reason;
 
     // ── «KETYAPTI» BO'LIB QOLGAN YOZUVLARNI YAKUNLASH ───────────────────────────────────
     //

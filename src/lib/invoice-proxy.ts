@@ -18,6 +18,7 @@ interface ProxySlot {
   benchedUntil: number;
   failStreak: number;
   agent: Dispatcher | null;
+  exclusiveAgent?: Dispatcher;
 }
 
 interface PoolState {
@@ -63,7 +64,18 @@ function getPool(): PoolState {
   return pool;
 }
 
-function getOrCreateAgent(slot: ProxySlot): Dispatcher {
+function getOrCreateAgent(slot: ProxySlot, exclusive: boolean): Dispatcher {
+  if (exclusive) {
+    if (!slot.exclusiveAgent) {
+      const { ProxyAgent } = require('undici') as typeof import('undici');
+      slot.exclusiveAgent = new ProxyAgent({
+        uri: slot.url, connections: 1, pipelining: 1, connectTimeout: 15_000,
+        requestTls: { rejectUnauthorized: true },
+        proxyTls: { rejectUnauthorized: true },
+      });
+    }
+    return slot.exclusiveAgent;
+  }
   if (!slot.agent) {
     const { ProxyAgent } = require('undici') as typeof import('undici');
     slot.agent = new ProxyAgent({
@@ -87,7 +99,7 @@ export function hasInvoiceProxies(): boolean {
  * (analyze → challenge/solve → create → pdf). Picks the least-loaded healthy IP
  * in round-robin order so up to 400 concurrent workers each get a distinct IP.
  */
-export function acquireInvoiceProxy(): InvoiceProxyLease | null {
+export function acquireInvoiceProxy(exclusive = false): InvoiceProxyLease | null {
   const pool = getPool();
   const n = pool.slots.length;
   if (n === 0) return null;
@@ -101,6 +113,7 @@ export function acquireInvoiceProxy(): InvoiceProxyLease | null {
     const idx = (pool.rr + i) % n;
     const slot = pool.slots[idx]!;
     if (slot.benchedUntil > now) continue;
+    if (exclusive && slot.inUse > 0) continue;
     if (slot.inUse < bestLoad) {
       best = slot;
       bestLoad = slot.inUse;
@@ -110,6 +123,7 @@ export function acquireInvoiceProxy(): InvoiceProxyLease | null {
   }
 
   // Fallback if all proxies are momentarily benched: pick the one expiring soonest.
+  if (!best && exclusive) return null;
   if (!best) {
     let earliest = Infinity;
     for (let i = 0; i < n; i++) {
@@ -130,7 +144,7 @@ export function acquireInvoiceProxy(): InvoiceProxyLease | null {
   let released = false;
   return {
     url: chosen.url,
-    dispatcher: getOrCreateAgent(chosen),
+    dispatcher: getOrCreateAgent(chosen, exclusive),
     release: () => {
       if (released) return;
       released = true;

@@ -4,9 +4,10 @@
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
 
 import { CABINET_BASE_URL } from './constants';
-import { paceRequest, UPLOAD_GAP_MS } from '../src/lib/cabinet/pacer';
+import { paceRequest, REQUEST_GAP_MS, UPLOAD_GAP_MS } from '../src/lib/cabinet/pacer';
 import { proxyDispatcher } from '../src/lib/cabinet/api';
 import type { CabinetAuthSession } from './types';
+import type { Dispatcher } from 'undici';
 
 export interface RequestOptions extends RequestInit {
   timeoutMs?: number;
@@ -73,10 +74,31 @@ function kindForStatus(status: number): CabinetErrorKind {
 export class CabinetApiClient {
   private baseUrl: string;
   private session: CabinetAuthSession;
+  private requestDispatcher?: Dispatcher;
+  private proxyRequestChain: Promise<void> = Promise.resolve();
+  private lastProxyRequestAt = 0;
 
-  constructor(session: CabinetAuthSession, baseUrl = CABINET_BASE_URL) {
+  constructor(session: CabinetAuthSession, baseUrl = CABINET_BASE_URL, requestDispatcher?: Dispatcher) {
     this.session = session;
     this.baseUrl = baseUrl;
+    this.requestDispatcher = requestDispatcher;
+    // Faqat proxy bilan ajratilgan Qoralama/Suit workerlar global navbatni bo'lishadi.
+    // Real Sudga yuborish oqimi dispatcher bermaydi va eski pacer'da qoladi.
+  }
+
+  setDispatcher(dispatcher: Dispatcher | undefined): void {
+    this.requestDispatcher = dispatcher;
+  }
+
+  private pace(gapMs: number): Promise<void> {
+    if (!this.requestDispatcher) return paceRequest(gapMs);
+    const next = this.proxyRequestChain.then(async () => {
+      const wait = this.lastProxyRequestAt + gapMs - Date.now();
+      if (wait > 0) await new Promise<void>(resolve => setTimeout(resolve, wait));
+      this.lastProxyRequestAt = Date.now();
+    });
+    this.proxyRequestChain = next.catch(() => {});
+    return next;
   }
 
   /**
@@ -85,7 +107,7 @@ export class CabinetApiClient {
   async request<T>(path: string, options: RequestOptions = {}): Promise<{ ok: boolean; status: number; data: T }> {
     const timeout = options.timeoutMs ?? 30_000;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
     const url = path.startsWith('http') ? path : `${this.baseUrl}${path}`;
 
@@ -103,12 +125,13 @@ export class CabinetApiClient {
     try {
       // GLOBAL tezlik chegarasi — bitta case ichidagi ~7 so'rov ham shu yerdan tarqaladi
       // (avval ular ketma-ket bir zumda otilardi: aynan bloklangan naqsh).
-      await paceRequest();
+      await this.pace(REQUEST_GAP_MS);
+      timer = setTimeout(() => controller.abort(), timeout);
 
       // Egress: CABINET_PROXY_URL o'rnatilgan bo'lsa har so'rov cabinet-proxy sidecar orqali
       // ketadi (u esa UPSTREAM_PROXY bilan Mac tunneliga yo'naltirilishi mumkin). Aks holda
       // to'g'ridan-to'g'ri (lokal dev). Bloklangan prod IP'da bu YAGONA ishlaydigan yo'l.
-      const disp = proxyDispatcher();
+      const disp = this.requestDispatcher ?? proxyDispatcher();
       const res = await fetch(url, {
         ...options,
         headers,
@@ -204,12 +227,13 @@ export class CabinetApiClient {
     fd.set('file', blob, fileName);
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 60_000);
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
     try {
       // Fayl yuklash — qisqaroq interval (bitta ishda 15-17 ta bo'ladi).
-      await paceRequest(UPLOAD_GAP_MS);
-      const disp = proxyDispatcher();
+      await this.pace(UPLOAD_GAP_MS);
+      timer = setTimeout(() => controller.abort(), 60_000);
+      const disp = this.requestDispatcher ?? proxyDispatcher();
       const res = await fetch(`${this.baseUrl}/api/cabinet/case/file/upload`, {
         method: 'POST',
         headers: {

@@ -14,6 +14,7 @@ import { CabinetFileUploader, type CaseFileToUpload } from './uploader';
 import { CabinetPayloadBuilder, type SourceCaseData } from './builder';
 import { CABINET_ENDPOINTS } from './constants';
 import type { CabinetAuthSession, DraftCaseResponse, DraftDetails, UploadedCabinetFile, UploadedFileRef } from './types';
+import type { Dispatcher } from 'undici';
 
 export interface SubmissionOptions {
   dryRun?: boolean; // true bo'lsa: draft yaratib to'ldiradi, TEKSHIRADI, keyin O'CHIRADI.
@@ -71,13 +72,18 @@ export interface SubmissionResult {
 
 export class CabinetSubmitEngine {
   // Sessiya partiyada bir marta tekshiriladi (pastdagi STEP 1 izohiga qarang).
-  private sessionChecked = false;
+  private sessionCheck?: Promise<void>;
   private client: CabinetApiClient;
   private uploader: CabinetFileUploader;
 
-  constructor(session: CabinetAuthSession) {
-    this.client = new CabinetApiClient(session);
+  constructor(session: CabinetAuthSession, requestDispatcher?: Dispatcher) {
+    this.client = new CabinetApiClient(session, undefined, requestDispatcher);
     this.uploader = new CabinetFileUploader(this.client);
+  }
+
+  setDispatcher(dispatcher: Dispatcher | undefined): void {
+    this.client.setDispatcher(dispatcher);
+    this.sessionCheck = undefined;
   }
 
   /**
@@ -146,13 +152,16 @@ export class CabinetSubmitEngine {
       // Birinchi ishda tekshiramiz (token tirikligiga ishonch hosil qilish uchun), keyin
       // o'tkazib yuboramiz. Token o'rtada uzilsa — keyingi so'rovlar 401 beradi va navbat
       // baribir to'xtaydi (AUTH), ya'ni himoya yo'qolmaydi.
-      if (!this.sessionChecked) {
+      if (!this.sessionCheck) {
         options.onStep?.('Sessiya');
-        console.log('▶ [1/7] Sessiya tekshirilmoqda...');
-        const userRes = await this.client.get<{ username: string }>(CABINET_ENDPOINTS.userGet);
-        console.log(`✔ Sessiya faol: ${userRes.data?.username || 'OK'}`);
-        this.sessionChecked = true;
+        this.sessionCheck = this.client.get(CABINET_ENDPOINTS.userGet)
+          .then(() => undefined)
+          .catch(error => {
+            this.sessionCheck = undefined;
+            throw error;
+          });
       }
+      await this.sessionCheck;
 
       // STEP 1b: DAVLAT BOJI — qoralama yaratishdan OLDIN.
       //
