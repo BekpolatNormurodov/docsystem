@@ -171,13 +171,9 @@ export class CabinetSubmitEngine {
       // yuklangan fayl qolib ketardi (2026-09-07: BRIGHT partiyasida 78 ta to'lanmagan
       // ish shunday «ishlanayotgan» edi — har biri ~1 daqiqa va 15 ta so'rov).
       //
-      // Kvitansiyaning O'ZI payloadga qo'shilmaydi (portal xom obyektni qabul qilmaydi),
-      // ya'ni bu chaqiruv faqat TEKSHIRUV. Shuning uchun uni eng arzon joyga —
-      // hech qanday nojo'ya ta'sirdan oldinga — ko'chirdik.
-      // To'langan kvitansiya obyekti (find-by-receipt-number natijasi). courtCosts.receipts'ga
-      // biriktirish uchun ushlab qolamiz (portal «+» kvitansiya raqami). Formatini bilish uchun
-      // suit-only test rejimida log qilinadi.
-      let paidReceipt: unknown = null;
+      // Kvitansiya save-suit `receipts`ga biriktirilmasa, portalning «To'lov» qadamida u ko'rinmaydi.
+      // Shakl portal frontendidan olingan (2026-12-23 jonli tekshirildi).
+      let receipts: unknown[] = [];
       if (caseData.receiptNumber) {
         // Portal to'lov holatini ham tekshiradi: to'lanmagan uchun 400 «invoiceStatus is
         // not valid» qaytadi — bu HAQIQIY sabab, ish to'xtaydi (lekin hech narsa buzilmaydi:
@@ -197,7 +193,19 @@ export class CabinetSubmitEngine {
             });
             const rec = (rr.data as any)?.receipt ?? rr.data;
             if (rec) {
-              paidReceipt = rec;
+              const rightHash = (rr.data as any)?.right_hash;
+              // payCategoryId 3 = pochta xarajati; USED kvitansiya boshqa ishga band.
+              if (rightHash && rec.payCategoryId === 3 && rec.invoiceStatus === 'PAID') {
+                receipts = [{
+                  responseModel: null,
+                  receipt: {
+                    currency_id: 'UZS', type: 'POST', receipt_date: new Date(rec.issued),
+                    receipt_number: rec.number, total: rec.amount, is_generated: false,
+                  },
+                  receipt_response: rec,
+                  right_hash: rightHash,
+                }];
+              }
               console.log(`✔ Kvitansiya tasdiqlandi: ${caseData.receiptNumber} — ${rec.invoiceStatus ?? '?'} ${rec.paidAmount ?? ''}`);
               if (options.prepareSuitOnly) console.log(`   [suit-test] receipt obyekti: ${JSON.stringify(rec).slice(0, 600)}`);
             }
@@ -225,6 +233,29 @@ export class CabinetSubmitEngine {
           }
         }
       }
+
+      // save-suit'dan keyin kvitansiyani qo'shib bo'lmaydi — usiz haqiqiy ish yaratmaymiz.
+      if (!options.prepareDraftOnly && !options.dryRun && caseData.receiptNumber && !receipts.length) {
+        const err: any = new Error(
+          `Kvitansiya ${caseData.receiptNumber} ishga biriktirib bo'lmaydi (to'lanmagan, ishlatilgan yoki portal javob bermadi).`,
+        );
+        err.reason = 'UNPAID_RECEIPT';
+        throw err;
+      }
+
+      // Bojni portal API'sidan olamiz: 0 ketsa sahifa toifa stavkasini (4 400 000) ko'rsatadi.
+      const dutyBase = CabinetPayloadBuilder.buildBaseInfo(caseData.debt);
+      const calc = await this.client.post<{ STATE?: unknown }>('/api/cabinet/case/calc-duties-by-params', {
+        ...CabinetPayloadBuilder.buildCourtInfo(),
+        claim_amounts: dutyBase.claim_amounts_with_parts.map(({ claim_amount }) => (
+          { ...claim_amount, amount: Number(claim_amount.amount), cost_recovery_type: 'REQUESTED' }
+        )),
+        claim_categories: dutyBase.claim_categories,
+        is_small_business: CabinetPayloadBuilder.buildCreateApplication(caseData).small_business,
+        withVCC: true,
+      });
+      const stateFee = Number(calc.data?.STATE);
+      if (!(stateFee > 0)) throw new Error('Portal davlat bojini qaytarmadi.');
 
       // STEP 2: draft yaratish (bo'sh {})
       options.onStep?.('Qoralama ochilmoqda');
@@ -274,15 +305,7 @@ export class CabinetSubmitEngine {
         mime_type: 'application/pdf',
       }));
       const fileUpload = CabinetPayloadBuilder.buildFileUpload(fileRefs);
-      // ⚠️ Pochta kvitansiyasini save-suit `receipts`ga biriktirish HOZIRCHA O'CHIRILGAN.
-      // find-by-receipt obyektini shundoq yuborsak, ADOLAT serveri «Cannot set properties of
-      // undefined (setting 'is_court_billing')» beradi — ya'ni u boshqa (ichma-ich) shaklni
-      // kutadi. Kvitansiyasiz save-suit ISHLAYDI (ish «Murojaatlarim»da yaratiladi, boji 0), va
-      // to'lov kvitansiyasi portalning O'ZIDA oxirgi qadamda yaratiladi/biriktiriladi (ekrandagi
-      // «...oxirgi qadamda avtomatik tarzda yaratiladi» izohi). To'g'ri formatni frontend
-      // save-suit payloadidan aniqlab, keyin yoqamiz. paidReceipt faqat TEKSHIRUV uchun ushlanadi.
-      void paidReceipt;
-      const courtCosts = CabinetPayloadBuilder.buildCourtCosts({ dutyReasonId: options.dutyReasonId ?? null, receipts: [] });
+      const courtCosts = CabinetPayloadBuilder.buildCourtCosts({ stateFee, dutyReasonId: options.dutyReasonId ?? null, receipts });
       details.fileUpload = fileUpload;
       details.courtCosts = courtCosts;
       await this.client.put(CABINET_ENDPOINTS.draftUpdate + draftId, { details });
