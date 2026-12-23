@@ -22,3 +22,4 @@ backups/
 # Local imported test data
 case_*.json
 firm-docs/
+data/cabinet-proxies.json

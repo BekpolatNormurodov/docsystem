@@ -1,9 +1,31 @@
 // Authenticated cabinet.sud.uz API client. All calls send the session token as
 // X-AUTH-TOKEN (tokenPatternName from the bundle). base = cabinetapi.sud.uz.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { CABINET, ENDPOINTS, SEND_TO_COURT_PREFIX } from './config';
 import type { CabinetSession } from './oneid';
 
 const TIMEOUT_MS = 30_000;
+
+// Parallel court-submit workers (court-submit-job.ts runCourtSubmitJobParallel) each lease their
+// own IP from cabinet-proxy-pool.ts and run their case through this context — every cabinetFetch
+// call made anywhere in that worker's async chain (session check, upload, send-to-court) then
+// rides that worker's dispatcher instead of the single global CABINET_PROXY_URL one below.
+const workerProxyContext = new AsyncLocalStorage<{ dispatcher: unknown }>();
+export function runWithCabinetProxy<T>(dispatcher: unknown, fn: () => Promise<T>): Promise<T> {
+  return workerProxyContext.run({ dispatcher }, fn);
+}
+/** True inside a parallel court-submit worker's async chain (has its own leased IP) — see pacer.ts
+ *  REQUEST_GAP_MS comment: the GLOBAL cross-process pacer exists because sud.uz rate-limits by
+ *  EGRESS IP, not by firm/session. A worker with its own distinct IP is a different "actor" to the
+ *  portal, so it paces itself locally instead of queuing behind the single shared-IP pacer. */
+export function hasOwnProxyIp(): boolean {
+  return workerProxyContext.getStore() !== undefined;
+}
+/** Current call's dispatcher: the worker's own leased IP if inside runWithCabinetProxy(),
+ *  else the single global CABINET_PROXY_URL sidecar (sequential path, unchanged). */
+export function workerProxyDispatcher(): unknown {
+  return workerProxyContext.getStore()?.dispatcher ?? proxyDispatcher();
+}
 
 // cabinetapi.sud.uz is reachable from the production HOST reliably, but only intermittently
 // from the web/worker containers' bridge network (same public IP, different NAT egress path —
@@ -30,7 +52,7 @@ export function proxyDispatcher(): unknown {
 async function fetchT(url: string, init: RequestInit): Promise<Response> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
-  const disp = proxyDispatcher();
+  const disp = workerProxyContext.getStore()?.dispatcher ?? proxyDispatcher();
   try { return await fetch(url, { ...init, signal: ctrl.signal, ...(disp ? { dispatcher: disp } : {}) } as RequestInit); }
   finally { clearTimeout(t); }
 }
