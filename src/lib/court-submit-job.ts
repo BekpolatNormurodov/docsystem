@@ -755,7 +755,8 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
     const paidNos = await paidReceiptSet(targetCases.map((c) => c.receiptNumber ?? ''));
     const isPaid = (c: { receiptNumber: string | null }) => !!c.receiptNumber && paidNos.has(c.receiptNumber);
     const hasInvoice = (c: { receiptNumber: string | null; invoiceNo: string | null }) => !!(c.receiptNumber || c.invoiceNo);
-    const bojiRequired = !isSuitMode && !isDraftMode;
+    // Suit (save-suit) ham to'lov talab qiladi: to'lanmagan kvitansiyani keyin ishga qo'shib bo'lmaydi.
+    const bojiRequired = !isDraftMode;
     const unpaid = targetCases.filter((c) => (bojiRequired ? !isPaid(c) : !hasInvoice(c)));
     const sendCases = targetCases.filter((c) => (bojiRequired ? isPaid(c) : hasInvoice(c)));
 
