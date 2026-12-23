@@ -22,7 +22,7 @@ import { noteQueueBlocked, resetQueueBackoff } from './court-auto-resume';
 import { resolveCabinetCourtGuid, regionForCourt } from '../../cabinet-api-skeleton/constants';
 import type { SourceCaseData } from '../../cabinet-api-skeleton/builder';
 import type { CaseFileToUpload } from '../../cabinet-api-skeleton/uploader';
-import { acquireInvoiceProxy, type InvoiceProxyLease } from './invoice-proxy';
+import { acquireCabinetProxy, hasCabinetProxies, getCabinetProxyStats, type CabinetProxyLease } from './cabinet/cabinet-proxy-pool';
 
 // Da'vogar (claimant) GUID endi KODDA emas — Firm.cabinetClaimantId dan o'qiladi va kerak
 // bo'lsa portaldan avtomatik aniqlanadi (src/lib/cabinet/claimant.ts). Sabab: har yangi firma
@@ -580,10 +580,18 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
       console.log(`[Job ${jobId}] ${released.count} ta osilib qolgan kunlik limit joyi bo'shatildi.`);
     }
 
-    // Qoralama/Suit uchun invoice oqimidagi kabi sticky proxy pool ishlatiladi.
-    // Real yuborish yo'li bitta engine bilan qoladi.
-    const parallelDrafts = isDraftMode || isSuitMode;
+    // Qoralama/Suit uchun MAXSUS, cabinet.sud.uz'ga ajratilgan sticky proxy pool ishlatiladi
+    // (data/cabinet-proxies.json, 2000 talik) — invoice oqimining o'z pool'idan (billing.sud.uz)
+    // butunlay ALOHIDA, ikkisi bir-birining IP'larini band qilmaydi. Fayl hali joylanmagan bo'lsa
+    // (hasCabinetProxies()=false) — avvalgi ketma-ket yo'lga tushadi, xulq-atvor o'zgarmaydi.
+    // Real yuborish yo'li bitta engine bilan qoladi (sud kunlik kvotasi — 200x parallel real
+    // da'vo "otish" ikkinchi da'vo/limitdan oshish xavfi, shuning uchun hech qachon parallel emas).
+    const parallelDrafts = (isDraftMode || isSuitMode) && hasCabinetProxies();
     const engineSession = { token: sessionToken, account: firmStir, orgName: firm.shortName };
+    if (parallelDrafts) {
+      const stats = getCabinetProxyStats();
+      console.log(`[Job ${jobId}] Parallel qoralama rejimi: ${stats.total} ta proxy (${stats.healthy} sog'lom).`);
+    }
 
     // IDEMPOTENTLIK: allaqachon DONE bo'lgan case qayta yuborilmaydi. Bitta odamga ikkita
     // da'vo ochilishi — qaytarib bo'lmaydigan xato, shuning uchun bu filtr eng muhimi.
@@ -833,7 +841,7 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
 
     let nextIndex = 0;
     const runWorker = async (workerIndex: number) => {
-      let lease: InvoiceProxyLease | null = parallelDrafts ? acquireInvoiceProxy(true) : null;
+      let lease: CabinetProxyLease | null = parallelDrafts ? acquireCabinetProxy() : null;
       if (parallelDrafts && !lease) {
         console.warn(`[Job ${jobId}] Worker ${workerIndex + 1}: bo‘sh proxy yo‘q`);
         if (workerIndex === 0) stopReason = 'Bo‘sh proxy topilmadi';
@@ -1207,7 +1215,7 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
         if (parallelDrafts && result.kind === 'BLOCKED' && !stopReason) {
           lease?.markFailed();
           lease?.release();
-          lease = acquireInvoiceProxy(true);
+          lease = acquireCabinetProxy();
           if (!lease) return;
           engine.setDispatcher(lease.dispatcher);
           console.warn(`[Job ${jobId}] Qoralama proxy almashtirildi: worker ${workerIndex + 1}`);
@@ -1278,7 +1286,8 @@ export async function runCourtSubmitJob(jobId: number, opts: CourtSubmitJobOpts)
         lease?.release();
       }
     };
-    const workerResults = await Promise.allSettled(Array.from({ length: Math.min(parallelDrafts ? 100 : 1, targetCases.length) }, (_, i) => runWorker(i)));
+    const PARALLEL_WORKERS = Math.min(Number(process.env.COURT_PARALLEL_WORKERS) || 200, targetCases.length);
+    const workerResults = await Promise.allSettled(Array.from({ length: Math.min(parallelDrafts ? PARALLEL_WORKERS : 1, targetCases.length) }, (_, i) => runWorker(i)));
     const workerFailed = workerResults.find(result => result.status === 'rejected');
     if (workerFailed?.status === 'rejected') throw workerFailed.reason;
 

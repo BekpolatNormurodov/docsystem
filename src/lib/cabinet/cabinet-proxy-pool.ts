@@ -23,6 +23,7 @@ interface ProxySlot {
   benchedUntil: number;
   failStreak: number;
   agent: Dispatcher | null;
+  exclusiveAgent?: Dispatcher;
 }
 
 interface PoolState {
@@ -68,7 +69,16 @@ function getPool(): PoolState {
   return pool;
 }
 
-function getOrCreateAgent(slot: ProxySlot): Dispatcher {
+function getOrCreateAgent(slot: ProxySlot, exclusive: boolean): Dispatcher {
+  if (exclusive) {
+    if (!slot.exclusiveAgent) {
+      const { ProxyAgent } = require('undici') as typeof import('undici');
+      slot.exclusiveAgent = new ProxyAgent({
+        uri: slot.url, connections: 1, pipelining: 1, connectTimeout: 15_000,
+      });
+    }
+    return slot.exclusiveAgent;
+  }
   if (!slot.agent) {
     const { ProxyAgent } = require('undici') as typeof import('undici');
     slot.agent = new ProxyAgent({
@@ -107,8 +117,14 @@ export function getCabinetProxyStats(): { total: number; healthy: number; benche
  * round-robin order, so up to `pool.length` concurrent workers each get a distinct IP.
  * On 429 / block, call `markFailed()` — that IP is benched and the NEXT `acquireCabinetProxy()`
  * call for that worker returns a different, healthy one (caller must retry with the new lease).
+ *
+ * `exclusive=true` (mirrors invoice-proxy.ts's own `acquireInvoiceProxy(true)`): only a slot
+ * with `inUse === 0` is returned (strict one-worker-per-IP, `null` if none free) — sud.uz rate
+ * limits by egress IP, so two workers sharing one IP would look like one client doubling its
+ * request rate, defeating the whole point of a per-worker IP. `false` allows sharing (least
+ * loaded wins) when the caller is fine with it.
  */
-export function acquireCabinetProxy(): CabinetProxyLease | null {
+export function acquireCabinetProxy(exclusive = true): CabinetProxyLease | null {
   const pool = getPool();
   const n = pool.slots.length;
   if (n === 0) return null;
@@ -122,6 +138,7 @@ export function acquireCabinetProxy(): CabinetProxyLease | null {
     const idx = (pool.rr + i) % n;
     const slot = pool.slots[idx]!;
     if (slot.benchedUntil > now) continue;
+    if (exclusive && slot.inUse > 0) continue;
     if (slot.inUse < bestLoad) {
       best = slot;
       bestLoad = slot.inUse;
@@ -130,6 +147,7 @@ export function acquireCabinetProxy(): CabinetProxyLease | null {
     }
   }
 
+  if (!best && exclusive) return null;
   // Hammasi damda bo'lsa — eng tez tugaydigan IP (navbat to'xtamasin).
   if (!best) {
     let earliest = Infinity;
@@ -151,7 +169,7 @@ export function acquireCabinetProxy(): CabinetProxyLease | null {
   let released = false;
   return {
     url: chosen.url,
-    dispatcher: getOrCreateAgent(chosen),
+    dispatcher: getOrCreateAgent(chosen, exclusive),
     release: () => {
       if (released) return;
       released = true;
