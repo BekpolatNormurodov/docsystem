@@ -4,9 +4,19 @@
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
 
 import { CABINET_BASE_URL } from './constants';
-import { paceRequest, UPLOAD_GAP_MS } from '../src/lib/cabinet/pacer';
-import { proxyDispatcher } from '../src/lib/cabinet/api';
+import { paceRequest, REQUEST_GAP_MS, UPLOAD_GAP_MS } from '../src/lib/cabinet/pacer';
+import { hasOwnProxyIp, workerProxyDispatcher } from '../src/lib/cabinet/api';
 import type { CabinetAuthSession } from './types';
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+// Parallel worker (own leased IP, see cabinet-proxy-pool.ts): the GLOBAL shared-IP pacer
+// (pacer.ts REQUEST_GAP_MS comment) does not apply to it, but it still must not hammer its
+// OWN IP with zero gap — a short local-only delay, no DB claim, no cross-worker queueing.
+const WORKER_LOCAL_GAP_MS = 1_200;
+async function paceForCurrentCaller(gapMs: number): Promise<void> {
+  if (hasOwnProxyIp()) { await sleep(WORKER_LOCAL_GAP_MS); return; }
+  await paceRequest(gapMs);
+}
 
 export interface RequestOptions extends RequestInit {
   timeoutMs?: number;
@@ -103,12 +113,11 @@ export class CabinetApiClient {
     try {
       // GLOBAL tezlik chegarasi — bitta case ichidagi ~7 so'rov ham shu yerdan tarqaladi
       // (avval ular ketma-ket bir zumda otilardi: aynan bloklangan naqsh).
-      await paceRequest();
+      await paceForCurrentCaller(REQUEST_GAP_MS);
 
-      // Egress: CABINET_PROXY_URL o'rnatilgan bo'lsa har so'rov cabinet-proxy sidecar orqali
-      // ketadi (u esa UPSTREAM_PROXY bilan Mac tunneliga yo'naltirilishi mumkin). Aks holda
-      // to'g'ridan-to'g'ri (lokal dev). Bloklangan prod IP'da bu YAGONA ishlaydigan yo'l.
-      const disp = proxyDispatcher();
+      // Egress: parallel worker o'z leased proxy'sidan (cabinet-proxy-pool.ts), aks holda
+      // CABINET_PROXY_URL sidecar orqali (lokal dev'da hech qaysisi bo'lmasa to'g'ridan-to'g'ri).
+      const disp = workerProxyDispatcher();
       const res = await fetch(url, {
         ...options,
         headers,
@@ -208,8 +217,8 @@ export class CabinetApiClient {
 
     try {
       // Fayl yuklash — qisqaroq interval (bitta ishda 15-17 ta bo'ladi).
-      await paceRequest(UPLOAD_GAP_MS);
-      const disp = proxyDispatcher();
+      await paceForCurrentCaller(UPLOAD_GAP_MS);
+      const disp = workerProxyDispatcher();
       const res = await fetch(`${this.baseUrl}/api/cabinet/case/file/upload`, {
         method: 'POST',
         headers: {
